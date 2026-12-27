@@ -68,18 +68,31 @@ try {
   };
   let n = 1;
   const shot = (name) => use((p) => p.screenshot({ path: path.join(out, `${String(n).padStart(2, "0")}-${name}.png`), timeout: 20000 })).then(() => n++);
+  const next = (p) => p.getByRole("button", { name: /^(Skip intro|Get started|Continue|Not now|Later|Go to Home)$/ }).last();
+  const body = () => use((p) => p.locator("body").innerText());
+  // Waits until the page shows the same text for two seconds, at most `max` ms.
+  const quiet = async (max) => {
+    const end = Date.now() + max;
+    let last = await body(), same = 0;
+    while (Date.now() < end && same < 4) { await sleep(500); const now = await body(); same = now === last ? same + 1 : 0; last = now; }
+    return last;
+  };
   if (page) {
-    await sleep(10000);
     await use((p) => p.waitForLoadState("domcontentloaded"));
+    // A new PC shows the start page while the server starts. The welcome page comes after it.
+    const began = Date.now();
+    let welcome = false;
+    for (let i = 0; i < 120 && !welcome; i++) { welcome = await use((p) => next(p).isVisible().catch(() => false)); if (!welcome) await sleep(1000); }
+    check("welcome page appears", welcome, `after ${Math.round((Date.now() - began) / 1000)} s`);
     await shot("first-run");
     screen("00-screen.png");
     fs.writeFileSync(path.join(out, "first-run.txt"), redact(await use((p) => p.locator("body").innerText())));
     // The first start, step by step, as a person would click it.
     for (let step = 1; step <= 8; step++) {
       const clicked = await use(async (p) => {
-        const next = p.getByRole("button", { name: /^(Skip intro|Get started|Continue|Not now|Later|Go to Home)$/ }).last();
-        if (!(await next.isVisible().catch(() => false))) return false;
-        await next.click({ timeout: 5000 }).catch(() => {});
+        const button = next(p);
+        if (!(await button.isVisible().catch(() => false))) return false;
+        await button.click({ timeout: 5000 }).catch(() => {});
         return true;
       });
       if (!clicked) break;
@@ -90,12 +103,13 @@ try {
     for (const route of ["/", "/settings/general", "/settings/chat", "/settings/providers", "/settings/appearance", "/settings/keybindings", "/settings/notifications", "/settings/integrations", "/settings/storage", "/settings/diagnostics", "/settings/connections", "/folio", "/folio/mac-health", "/folio/servers", "/folio/accounts", "/folio/skills-hooks", "/folio/connectors", "/folio/cleanup", "/folio/mail"]) {
       await use((p) => p.evaluate((r) => { location.hash = `#${r}`; }, route));
       // The PC reads its own numbers through PowerShell, which is slow on the first call.
-      await sleep(route.startsWith("/folio") ? 14000 : 2500);
+      await sleep(1000);
+      const text = await quiet(route.startsWith("/folio") ? 20000 : 5000);
       // Connections can show a pairing code or QR: no picture of it in a public artifact.
       if (route !== "/settings/connections") await shot(route.replace(/^\//, "").replace(/\//g, "-") || "home");
-      const text = await use((p) => p.locator("body").innerText());
-      check(`route ${route}`, text.trim().length > 0, "now " + (await use((p) => p.evaluate(() => location.hash))));
-      if (route.startsWith("/folio")) fs.writeFileSync(path.join(out, `text-${route.replace(/\\//g, "-").slice(1)}.txt`), redact(text));
+      const now = await use((p) => p.evaluate(() => location.hash));
+      check(`route ${route}`, text.trim().length > 0 && !now.includes("welcome"), `now ${now}`);
+      if (route.startsWith("/folio")) fs.writeFileSync(path.join(out, `text-${route.replace(/\//g, "-").slice(1)}.txt`), redact(text));
       const mac = text.match(/[^\n]*\b(this Mac|Finder|Keychain|menu bar|Dock)\b[^\n]*/i);
       if (mac && route !== "/settings/connections") check(`no Mac words on ${route}`, false, mac[0].slice(0, 160));
     }
