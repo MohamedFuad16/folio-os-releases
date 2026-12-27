@@ -1,0 +1,77 @@
+name: Test Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag that holds the installer
+        required: true
+        default: v0.1.0-windows-test.1
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Download and verify the installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory dl, out | Out-Null
+          gh release download $env:TAG -R $env:GITHUB_REPOSITORY -p '*-x64.exe' -p 'SHA256SUMS-windows' -D dl
+          if ($LASTEXITCODE -ne 0) { throw 'download failed' }
+          $exe = Get-ChildItem dl\*-x64.exe
+          $want = (Get-Content dl\SHA256SUMS-windows | Where-Object { $_ -match [regex]::Escape($exe.Name) }) -split '\s+' | Select-Object -First 1
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $want) { throw 'checksum differs' }
+          "signature: $((Get-AuthenticodeSignature $exe).Status)" | Tee-Object out\install.txt
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem dl\*-x64.exe
+          # Start-Process -Wait would also wait for an app the installer starts.
+          $p = Start-Process $exe.FullName -ArgumentList '/S' -PassThru
+          if (-not $p.WaitForExit(300000)) { throw 'installer did not finish in 5 minutes' }
+          if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
+          Start-Sleep 5
+          $key = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object DisplayName -like 'Folio OS*' | Select-Object -First 1
+          if (-not $key) { throw 'no uninstall entry' }
+          $dir = $key.InstallLocation
+          if (-not $dir) { $dir = Split-Path ($key.UninstallString -replace '^"([^"]+)".*', '$1') }
+          $app = Get-ChildItem $dir -Filter *.exe | Where-Object Name -notlike 'Uninstall*' |
+            Sort-Object Length -Descending | Select-Object -First 1
+          # An already running copy would take over our launch and the debug port would never open.
+          Get-Process | Where-Object { $_.Path -like "$dir\*" } | Stop-Process -Force
+          "dir: $dir`napp: $($app.Name)`nfiles: $((Get-ChildItem $dir -Recurse -File).Count)" | Tee-Object out\install.txt -Append
+          "APP=$($app.FullName)" >> $env:GITHUB_ENV
+          "APPDIR=$dir" >> $env:GITHUB_ENV
+          "UNINSTALL=$($key.QuietUninstallString)" >> $env:GITHUB_ENV
+      - name: Install the driver
+        run: npm install --no-save --no-package-lock playwright-core@1.64.1
+      - name: Drive the app
+        run: node test-windows/smoke.mjs
+      - name: Uninstall
+        if: always() && env.APPDIR != ''
+        shell: pwsh
+        run: |
+          Get-Process | Where-Object { $_.Path -like "$env:APPDIR\*" } | Stop-Process -Force
+          Start-Sleep 2
+          cmd /c $env:UNINSTALL
+          # The NSIS uninstaller returns before it is done.
+          foreach ($i in 1..60) { if (-not (Test-Path $env:APP)) { break }; Start-Sleep 2 }
+          if (Test-Path $env:APP) { throw 'app still installed' }
+          "uninstalled, files left: $((Get-ChildItem $env:APPDIR -Recurse -File -ErrorAction SilentlyContinue).Count)" | Tee-Object out\install.txt -Append
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-smoke
+          path: out
+          retention-days: 3
