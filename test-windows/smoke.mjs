@@ -87,13 +87,15 @@ try {
       await shot(`welcome-${step}`);
     }
     check("first start can be finished", !(await use((p) => p.evaluate(() => location.hash))).includes("welcome"));
-    for (const route of ["/", "/settings/general", "/settings/chat", "/settings/providers", "/settings/appearance", "/settings/keybindings", "/settings/notifications", "/settings/integrations", "/settings/storage", "/settings/diagnostics", "/settings/connections", "/folio", "/folio/mac-health", "/folio/accounts"]) {
+    for (const route of ["/", "/settings/general", "/settings/chat", "/settings/providers", "/settings/appearance", "/settings/keybindings", "/settings/notifications", "/settings/integrations", "/settings/storage", "/settings/diagnostics", "/settings/connections", "/folio", "/folio/mac-health", "/folio/servers", "/folio/accounts", "/folio/skills-hooks", "/folio/connectors", "/folio/cleanup", "/folio/mail"]) {
       await use((p) => p.evaluate((r) => { location.hash = `#${r}`; }, route));
-      await sleep(2500);
+      // The PC reads its own numbers through PowerShell, which is slow on the first call.
+      await sleep(route.startsWith("/folio") ? 14000 : 2500);
       // Connections can show a pairing code or QR: no picture of it in a public artifact.
       if (route !== "/settings/connections") await shot(route.replace(/^\//, "").replace(/\//g, "-") || "home");
       const text = await use((p) => p.locator("body").innerText());
       check(`route ${route}`, text.trim().length > 0, "now " + (await use((p) => p.evaluate(() => location.hash))));
+      if (route.startsWith("/folio")) fs.writeFileSync(path.join(out, `text-${route.replace(/\\//g, "-").slice(1)}.txt`), redact(text));
       const mac = text.match(/[^\n]*\b(this Mac|Finder|Keychain|menu bar|Dock)\b[^\n]*/i);
       if (mac && route !== "/settings/connections") check(`no Mac words on ${route}`, false, mac[0].slice(0, 160));
     }
