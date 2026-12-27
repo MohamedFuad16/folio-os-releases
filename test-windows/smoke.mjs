@@ -55,33 +55,51 @@ try {
   let page;
   for (let i = 0; i < 90 && browser && !(page = mainPage()); i++) await sleep(1000);
   check("main window", page, pages().map((p) => p.url().split("?")[0]).join(" "));
+  // The app replaces its first window while it starts, so the page is looked up again each time.
+  const live = async () => { for (let i = 0; i < 30; i++) { const p = mainPage(); if (p) return p; await sleep(1000); } throw new Error("no main window"); };
+  const errors = [];
+  const watched = new WeakSet();
+  const use = async (what) => {
+    for (let attempt = 0; ; attempt++) {
+      const p = await live();
+      if (!watched.has(p)) { watched.add(p); p.on("pageerror", (e) => errors.push(e.message)); }
+      try { return await what(p); } catch (e) { if (attempt >= 3 || !/closed|destroyed|detached/i.test(String(e))) throw e; await sleep(1500); }
+    }
+  };
+  let n = 1;
+  const shot = (name) => use((p) => p.screenshot({ path: path.join(out, `${String(n).padStart(2, "0")}-${name}.png`), timeout: 20000 })).then(() => n++);
   if (page) {
-    const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await sleep(8000);
-    await page.screenshot({ path: path.join(out, "01-first-run.png") });
-    screen("02-screen.png");
-    fs.writeFileSync(path.join(out, "first-run.txt"), redact(await page.locator("body").innerText()));
-    let n = 3;
+    await sleep(10000);
+    await use((p) => p.waitForLoadState("domcontentloaded"));
+    await shot("first-run");
+    screen("00-screen.png");
+    fs.writeFileSync(path.join(out, "first-run.txt"), redact(await use((p) => p.locator("body").innerText())));
     // The first start, step by step, as a person would click it.
     for (let step = 1; step <= 8; step++) {
-      const next = page.getByRole("button", { name: /^(Skip intro|Get started|Continue|Not now|Go to Home)$/ }).last();
-      if (!(await next.isVisible().catch(() => false))) break;
-      await next.click({ timeout: 5000 }).catch(() => {});
+      const clicked = await use(async (p) => {
+        const next = p.getByRole("button", { name: /^(Skip intro|Get started|Continue|Not now|Go to Home)$/ }).last();
+        if (!(await next.isVisible().catch(() => false))) return false;
+        await next.click({ timeout: 5000 }).catch(() => {});
+        return true;
+      });
+      if (!clicked) break;
       await sleep(2500);
-      await page.screenshot({ path: path.join(out, `${String(n++).padStart(2, "0")}-welcome-${step}.png`) });
+      await shot(`welcome-${step}`);
     }
-    check("first start can be finished", !(await page.evaluate(() => location.hash)).includes("welcome"));
-    for (const route of ["/", "/settings/general", "/settings/providers", "/settings/appearance", "/settings/keybindings", "/settings/notifications", "/settings/integrations", "/settings/connections", "/folio", "/folio/mac-health"]) {
-      await page.evaluate((r) => { location.hash = `#${r}`; }, route);
+    check("first start can be finished", !(await use((p) => p.evaluate(() => location.hash))).includes("welcome"));
+    for (const route of ["/", "/settings/general", "/settings/chat", "/settings/providers", "/settings/appearance", "/settings/keybindings", "/settings/notifications", "/settings/integrations", "/settings/storage", "/settings/diagnostics", "/settings/connections", "/folio", "/folio/mac-health", "/folio/accounts"]) {
+      await use((p) => p.evaluate((r) => { location.hash = `#${r}`; }, route));
       await sleep(2500);
       // Connections can show a pairing code or QR: no picture of it in a public artifact.
-      if (route !== "/settings/connections")
-        await page.screenshot({ path: path.join(out, `${String(n++).padStart(2, "0")}${route.replace(/\//g, "-")}.png`) });
-      check(`route ${route}`, (await page.locator("body").innerText()).trim().length > 0, "now " + (await page.evaluate(() => location.hash)));
+      if (route !== "/settings/connections") await shot(route.replace(/^\//, "").replace(/\//g, "-") || "home");
+      const text = await use((p) => p.locator("body").innerText());
+      check(`route ${route}`, text.trim().length > 0, "now " + (await use((p) => p.evaluate(() => location.hash))));
+      const mac = text.match(/[^\n]*\b(this Mac|Finder|Keychain|menu bar|Dock)\b[^\n]*/i);
+      if (mac && route !== "/settings/connections") check(`no Mac words on ${route}`, false, mac[0].slice(0, 160));
     }
-    check("no page errors", errors.length === 0, redact(errors.join(" | ")));
-    await page.evaluate(() => window.close());
+    check("no page errors", errors.length === 0, redact(errors.join(" | ").slice(0, 600)));
+    screen("80-screen.png");
+    await use((p) => p.evaluate(() => window.close())).catch(() => {});
     await sleep(5000);
     check("process stays after close (tray)", exited === null);
     screen("90-after-close.png");
