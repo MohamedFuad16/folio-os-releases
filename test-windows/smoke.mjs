@@ -1,0 +1,115 @@
+// Drives the installed app on a throwaway Windows runner. Everything in out/ is public.
+import { spawn, execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { chromium } from "playwright-core";
+
+const exe = process.env.APP;
+const out = path.resolve("out");
+const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "folio-"));
+const appData = path.join(root, "appdata");
+const home = path.join(root, "folio-home");
+fs.mkdirSync(appData, { recursive: true });
+// The app gets no runner tokens and does not start as plain Node.
+const env = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/TOKEN|SECRET|ACTIONS_|ELECTRON_RUN_AS_NODE/i.test(k))),
+  APPDATA: appData,
+  FOLIO_OS_HOME: home,
+  ELECTRON_ENABLE_LOGGING: "1",
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const redact = (s) =>
+  s.replace(/(token|credential|code|secret)([=:#"' ]+)[A-Za-z0-9._~-]{8,}/gi, "$1$2[removed]")
+   .replace(/\b(sk-[A-Za-z0-9_-]{20,}|gh[ps]_[A-Za-z0-9]{20,}|github_pat_\w{20,})/g, "[removed]")
+   .replace(/https?:\/\/\S*pair\S*/gi, "[pairing url removed]");
+const ps = (script) => execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" });
+// A picture of the whole screen: title bar and tray are outside the web page.
+const screen = (name) => {
+  try {
+    ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+$b=[System.Windows.Forms.SystemInformation]::VirtualScreen
+$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height
+[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)
+$i.Save('${path.join(out, name)}')`);
+  } catch (e) { console.log("no screen picture:", e.message.slice(0, 200)); }
+};
+
+let log = "";
+const results = [];
+const check = (name, ok, note = "") => results.push({ name, ok: Boolean(ok), note });
+const child = spawn(exe, ["--remote-debugging-port=9577", "--remote-debugging-address=127.0.0.1", "--mute-audio"], { env, stdio: ["ignore", "pipe", "pipe"] });
+for (const s of [child.stdout, child.stderr]) s.on("data", (c) => (log += c));
+let exited = null;
+child.on("exit", (code) => (exited = code));
+
+let browser;
+const pages = () => (browser?.contexts() ?? []).flatMap((c) => c.pages()).filter((p) => !p.isClosed());
+const mainPage = () => pages().find((p) => p.url().startsWith("folio-os://app") && !p.url().includes("/intro"));
+try {
+  for (let i = 0; i < 60 && !browser && exited === null; i++) {
+    browser = await chromium.connectOverCDP("http://127.0.0.1:9577").catch(() => undefined);
+    if (!browser) await sleep(1000);
+  }
+  check("debug port opens", browser);
+  let page;
+  for (let i = 0; i < 90 && browser && !(page = mainPage()); i++) await sleep(1000);
+  check("main window", page, pages().map((p) => p.url().split("?")[0]).join(" "));
+  if (page) {
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await sleep(8000);
+    await page.screenshot({ path: path.join(out, "01-first-run.png") });
+    screen("02-screen.png");
+    fs.writeFileSync(path.join(out, "first-run.txt"), redact(await page.locator("body").innerText()));
+    let n = 3;
+    // The first start, step by step, as a person would click it.
+    for (let step = 1; step <= 8; step++) {
+      const next = page.getByRole("button", { name: /^(Skip intro|Get started|Continue|Not now|Go to Home)$/ }).last();
+      if (!(await next.isVisible().catch(() => false))) break;
+      await next.click({ timeout: 5000 }).catch(() => {});
+      await sleep(2500);
+      await page.screenshot({ path: path.join(out, `${String(n++).padStart(2, "0")}-welcome-${step}.png`) });
+    }
+    check("first start can be finished", !(await page.evaluate(() => location.hash)).includes("welcome"));
+    for (const route of ["/", "/settings/general", "/settings/providers", "/settings/appearance", "/settings/keybindings", "/settings/notifications", "/settings/integrations", "/settings/connections", "/folio", "/folio/mac-health"]) {
+      await page.evaluate((r) => { location.hash = `#${r}`; }, route);
+      await sleep(2500);
+      // Connections can show a pairing code or QR: no picture of it in a public artifact.
+      if (route !== "/settings/connections")
+        await page.screenshot({ path: path.join(out, `${String(n++).padStart(2, "0")}${route.replace(/\//g, "-")}.png`) });
+      check(`route ${route}`, (await page.locator("body").innerText()).trim().length > 0, "now " + (await page.evaluate(() => location.hash)));
+    }
+    check("no page errors", errors.length === 0, redact(errors.join(" | ")));
+    await page.evaluate(() => window.close());
+    await sleep(5000);
+    check("process stays after close (tray)", exited === null);
+    screen("90-after-close.png");
+    spawn(exe, [], { env, stdio: "ignore", detached: true }).unref();
+    await sleep(8000);
+    const again = mainPage();
+    check("second start shows the window", again && (await again.evaluate(() => document.visibilityState)) === "visible");
+    screen("91-reopened.png");
+  }
+} catch (e) {
+  check("script", false, redact(String(e)));
+  screen("99-error.png");
+} finally {
+  const logs = path.join(home, "userdata", "logs");
+  if (fs.existsSync(logs))
+    for (const f of fs.readdirSync(logs, { recursive: true })) {
+      const file = path.join(logs, f);
+      if (!fs.statSync(file).isFile()) continue;
+      const text = fs.readFileSync(file, "utf8");
+      log += `\n===== ${f}\n${text}`;
+      fs.writeFileSync(path.join(out, "log-" + String(f).replace(/[\\/]/g, "-")), redact(text.slice(-200000)));
+    }
+  fs.writeFileSync(path.join(out, "stdio.log"), redact(log.slice(-400000)));
+  for (const p of ["Cannot find module", "MODULE_NOT_FOUND", "Refused to execute", "Uncaught Error", "Uncaught TypeError", "Uncaught ReferenceError", "is not a valid Win32 application", "The specified module could not be found"])
+    check(`log has no "${p}"`, !log.includes(p));
+  check("log says app ready", log.includes("app ready"));
+  try { execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]); } catch {}
+  fs.writeFileSync(path.join(out, "results.json"), JSON.stringify(results, null, 2));
+  for (const r of results) console.log(r.ok ? "PASS" : "FAIL", r.name, r.note);
+  process.exit(results.every((r) => r.ok) ? 0 : 1);
+}
