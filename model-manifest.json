@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-22T00:00:00Z",
+  "updatedAt": "2026-12-28T00:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -99,8 +99,9 @@
   ],
   "currentModels": {
     "codex": [
-      "gpt-6-astra",
-      "gpt-6.1-sol",
+      "gpt-6.3-astra",
+      "gpt-6.2-sol",
+      "gpt-6.1-terra",
       "gpt-6-luna",
       "gpt-daybreak-blue-latest",
       "gpt-daybreak-red-latest"
@@ -110,31 +111,45 @@
   },
   "providers": {
     "codex": {
+      "defaults": {
+        "chat": "gpt-6.3-astra"
+      },
       "profiles": {},
       "models": [
         {
-          "slug": "gpt-6.1-sol",
-          "name": "GPT-6.1 Sol",
+          "slug": "gpt-6.3-astra",
+          "name": "GPT-6.3 Astra",
           "status": "current",
-          "adapter": { "codex": { "minVersion": "0.153.0" } }
+          "adapter": { "codex": { "minVersion": "0.177.3" } }
         },
-        {
-          "slug": "gpt-6-astra",
-          "name": "GPT-6 Astra",
-          "status": "current",
-          "adapter": { "codex": { "minVersion": "0.153.0" } }
-        },
+        { "slug": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "status": "current" },
+        { "slug": "gpt-6.1-terra", "name": "GPT-6.1 Terra", "status": "current" },
         {
           "slug": "gpt-6-luna",
           "name": "GPT-6 Luna",
           "status": "current",
           "adapter": { "codex": { "minVersion": "0.155.0" } }
         },
+        { "slug": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "status": "legacy" },
+        {
+          "slug": "gpt-6.1-sol",
+          "name": "GPT-6.1 Sol",
+          "status": "legacy",
+          "adapter": { "codex": { "minVersion": "0.153.0" } }
+        },
+        {
+          "slug": "gpt-6-astra",
+          "name": "GPT-6 Astra",
+          "status": "legacy",
+          "adapter": { "codex": { "minVersion": "0.153.0" } }
+        },
         { "slug": "gpt-6-sol", "name": "GPT-6 Sol", "status": "legacy" },
         { "slug": "gpt-5.6-sol", "name": "GPT-5.6 Sol", "status": "legacy" },
         { "slug": "gpt-5.6-terra", "name": "GPT-5.6 Terra", "status": "legacy" },
         { "slug": "gpt-5.6-luna", "name": "GPT-5.6 Luna", "status": "legacy" },
-        { "slug": "gpt-5.5", "name": "GPT-5.5", "status": "legacy" }
+        { "slug": "gpt-5.5", "name": "GPT-5.5", "status": "legacy" },
+        { "slug": "gpt-5.4-mini", "name": "GPT-5.4 Mini", "status": "legacy" },
+        { "slug": "gpt-5.3-codex-spark", "name": "GPT-5.3 Codex Spark", "status": "legacy" }
       ]
     },
     "claudeAgent": {
@@ -191,6 +206,100 @@
                 "ultracode": "xhigh",
                 "ultrathink": null
               },
+              "fixedContextWindowTokens": 1000000
+            }
+          }
+        },
+        "fable-5-2": {
+          "capabilities": {
+            "optionDescriptors": [
+              {
+                "id": "effort",
+                "label": "Reasoning",
+                "type": "select",
+                "options": [
+                  { "id": "low", "label": "Low" },
+                  { "id": "medium", "label": "Medium", "isDefault": true },
+                  { "id": "high", "label": "High" },
+                  { "id": "xhigh", "label": "Extra High" },
+                  { "id": "max", "label": "Max" },
+                  {
+                    "id": "ultracode",
+                    "label": "Ultracode",
+                    "description": "xhigh effort plus multi-agent workflow orchestration"
+                  },
+                  { "id": "ultrathink", "label": "Ultrathink" }
+                ],
+                "promptInjectedValues": ["ultrathink"]
+              },
+              { "id": "fastMode", "label": "Fast Mode", "type": "boolean" }
+            ]
+          },
+          "adapter": {
+            "claudeCode": {
+              "effortMap": { "ultracode": "xhigh", "ultrathink": null },
+              "fixedContextWindowTokens": 1000000
+            }
+          }
+        },
+        "opus-5-6": {
+          "capabilities": {
+            "optionDescriptors": [
+              {
+                "id": "effort",
+                "label": "Reasoning",
+                "type": "select",
+                "options": [
+                  { "id": "low", "label": "Low" },
+                  { "id": "medium", "label": "Medium", "isDefault": true },
+                  { "id": "high", "label": "High" },
+                  { "id": "xhigh", "label": "Extra High" },
+                  { "id": "max", "label": "Max" },
+                  {
+                    "id": "ultracode",
+                    "label": "Ultracode",
+                    "description": "xhigh effort plus multi-agent workflow orchestration"
+                  },
+                  { "id": "ultrathink", "label": "Ultrathink" }
+                ],
+                "promptInjectedValues": ["ultrathink"]
+              }
+            ]
+          },
+          "adapter": {
+            "claudeCode": {
+              "effortMap": { "ultracode": "xhigh", "ultrathink": null },
+              "fixedContextWindowTokens": 1000000
+            }
+          }
+        },
+        "sonnet-5-6": {
+          "capabilities": {
+            "optionDescriptors": [
+              {
+                "id": "effort",
+                "label": "Reasoning",
+                "type": "select",
+                "options": [
+                  { "id": "low", "label": "Low" },
+                  { "id": "medium", "label": "Medium", "isDefault": true },
+                  { "id": "high", "label": "High" },
+                  { "id": "xhigh", "label": "Extra High" },
+                  { "id": "max", "label": "Max" },
+                  {
+                    "id": "ultracode",
+                    "label": "Ultracode",
+                    "description": "xhigh effort plus multi-agent workflow orchestration"
+                  },
+                  { "id": "ultrathink", "label": "Ultrathink" }
+                ],
+                "promptInjectedValues": ["ultrathink"]
+              }
+            ]
+          },
+          "adapter": {
+            "claudeCode": {
+              "effortMap": { "ultracode": "xhigh", "ultrathink": null },
               "fixedContextWindowTokens": 1000000
             }
           }
@@ -325,11 +434,6 @@
                   }
                 ],
                 "promptInjectedValues": ["ultrathink"]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               }
             ]
           },
@@ -378,18 +482,12 @@
                   }
                 ],
                 "promptInjectedValues": ["ultrathink"]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               }
             ]
           },
           "adapter": {
             "claudeCode": {
               "effortMap": {
-                "xhigh": "max",
                 "ultrathink": null
               },
               "fixedContextWindowTokens": 1000000
@@ -427,11 +525,6 @@
                   }
                 ],
                 "promptInjectedValues": ["ultrathink"]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               },
               {
                 "id": "contextWindow",
@@ -494,11 +587,6 @@
                     "label": "Max"
                   }
                 ]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               }
             ]
           },
@@ -606,7 +694,6 @@
           "adapter": {
             "claudeCode": {
               "effortMap": {
-                "max": "high",
                 "ultrathink": null
               },
               "modelSuffixes": {
@@ -634,6 +721,11 @@
                   { "id": "high", "label": "High" },
                   { "id": "xhigh", "label": "Extra High" },
                   { "id": "max", "label": "Max" },
+                  {
+                    "id": "ultracode",
+                    "label": "Ultracode",
+                    "description": "xhigh effort plus multi-agent workflow orchestration"
+                  },
                   { "id": "ultrathink", "label": "Ultrathink" }
                 ],
                 "promptInjectedValues": ["ultrathink"]
@@ -642,7 +734,7 @@
           },
           "adapter": {
             "claudeCode": {
-              "effortMap": { "ultrathink": null },
+              "effortMap": { "ultracode": "xhigh", "ultrathink": null },
               "fixedContextWindowTokens": 1000000
             }
           }
@@ -653,7 +745,8 @@
               {
                 "id": "thinking",
                 "label": "Thinking",
-                "type": "boolean"
+                "type": "boolean",
+                "currentValue": true
               }
             ]
           },
@@ -669,7 +762,7 @@
           "aliases": ["opus", "opus-5.6", "claude-opus-5.6"],
           "status": "current",
           "badge": "new",
-          "profile": "opus-5-5",
+          "profile": "opus-5-6",
           "adapter": { "claudeCode": { "minVersion": "2.1.354" } }
         },
         {
@@ -678,7 +771,7 @@
           "aliases": ["sonnet", "sonnet-5.6", "claude-sonnet-5.6"],
           "status": "current",
           "badge": "new",
-          "profile": "sonnet-5",
+          "profile": "sonnet-5-6",
           "adapter": { "claudeCode": { "minVersion": "2.1.354" } }
         },
         {
@@ -694,7 +787,7 @@
           "name": "Claude Sonnet 5.5",
           "aliases": ["sonnet-5.5", "claude-sonnet-5.5"],
           "status": "legacy",
-          "profile": "sonnet-5",
+          "profile": "sonnet-5-6",
           "adapter": { "claudeCode": { "minVersion": "2.1.284" } }
         },
         {
@@ -703,7 +796,7 @@
           "aliases": ["fable", "fable-5.2", "claude-fable-5.2"],
           "status": "current",
           "badge": "new",
-          "profile": "fable-5",
+          "profile": "fable-5-2",
           "adapter": {
             "claudeCode": {
               "minVersion": "2.1.321"
