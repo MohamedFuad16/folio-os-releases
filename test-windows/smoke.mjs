@@ -77,7 +77,7 @@ try {
     // The first start, step by step, as a person would click it.
     for (let step = 1; step <= 8; step++) {
       const clicked = await use(async (p) => {
-        const next = p.getByRole("button", { name: /^(Skip intro|Get started|Continue|Not now|Go to Home)$/ }).last();
+        const next = p.getByRole("button", { name: /^(Skip intro|Get started|Continue|Not now|Later|Go to Home)$/ }).last();
         if (!(await next.isVisible().catch(() => false))) return false;
         await next.click({ timeout: 5000 }).catch(() => {});
         return true;
@@ -99,7 +99,8 @@ try {
     }
     check("no page errors", errors.length === 0, redact(errors.join(" | ").slice(0, 600)));
     screen("80-screen.png");
-    await use((p) => p.evaluate(() => window.close())).catch(() => {});
+    // What a click on X sends. window.close() inside the page would skip the app's own rule.
+    console.log("close sent:", ps(`(Get-Process -Id ${child.pid}).CloseMainWindow()`).trim());
     await sleep(5000);
     check("process stays after close (tray)", exited === null);
     screen("90-after-close.png");
