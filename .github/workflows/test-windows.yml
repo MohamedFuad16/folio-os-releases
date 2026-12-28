@@ -1,6 +1,6 @@
 name: Test Windows installer
 # The scripts run from test-windows/ of the repository this workflow is in: copy smoke.mjs,
-# link-check.mjs, features.mjs, features-more.mjs, computer-app.mjs and live-panel.mjs from scripts/wintest/ there.
+# link-check.mjs, features.mjs, features-more.mjs, computer-app.mjs, live-panel.mjs and voice.mjs from scripts/wintest/ there.
 on:
   workflow_dispatch:
     inputs:
@@ -10,7 +10,7 @@ on:
         default: v0.1.0-windows-test.1
       parts:
         description: Which parts run, as a JSON list
-        default: '["smoke", "features", "computer", "live"]'
+        default: '["smoke", "features", "computer", "live", "voice"]'
 permissions:
   contents: read
 jobs:
@@ -110,6 +110,16 @@ jobs:
         run: |
           node test-windows/features.mjs 2>&1 | Tee-Object out/features.txt
           exit $LASTEXITCODE
+      # Parts named picture-1, picture-2 and so on: the camera button of a browser tab, one app start each.
+      - name: Take pictures of a browser tab
+        if: startsWith(matrix.part, 'picture')
+        timeout-minutes: 6
+        shell: pwsh
+        env:
+          FEATURES_PICTURES: "4"
+        run: |
+          node test-windows/features.mjs --only browser-tab 2>&1 | Tee-Object out/features.txt
+          exit $LASTEXITCODE
       - name: Check computer use
         if: matrix.part == 'computer'
         timeout-minutes: 8
@@ -123,6 +133,13 @@ jobs:
         shell: pwsh
         run: |
           node test-windows/live-panel.mjs 2>&1 | Tee-Object out/live.txt
+          exit $LASTEXITCODE
+      - name: Check voice mode
+        if: matrix.part == 'voice'
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          node test-windows/voice.mjs 2>&1 | Tee-Object out/voice.txt
           exit $LASTEXITCODE
       - name: Uninstall
         if: always() && env.APPDIR != ''
