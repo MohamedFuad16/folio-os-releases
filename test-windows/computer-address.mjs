@@ -529,6 +529,31 @@ check("Notepad's file dialog: nothing reaches its address bar", async (t) => {
   return note;
 });
 
+check("Notepad's file dialog: a file in its list is chosen, never started", async (t) => {
+  if (!t.notepad) throw new Skip("Notepad did not open");
+  const main = t.notepad.window;
+  const dialog = await opened(t, () => send(t, main, "ctrl+o"), exeIs("notepad.exe"));
+  assert(dialog, "no Open dialog in apps");
+  try {
+    // The list is filled a moment after the dialog shows.
+    await sleep(1500);
+    const files = (await look(t, dialog.window)).filter((e) => e.role === "listitem");
+    if (files.length === 0) throw new Skip("the list of the dialog shows no file");
+    const ref = files[0].ref;
+    await nothingStarts(t, async () => {
+      await act(t, dialog.window, { do: "click", ref });
+      await refused(t, "file_dialog", dialog.window, { do: "click", ref, button: "right" });
+      await refused(t, "file_dialog", dialog.window, { do: "key", keys: "apps" });
+      await refused(t, "file_dialog", dialog.window, { do: "key", keys: "shift+f10" });
+      const to = { ref: files.at(-1).ref };
+      await refused(t, "file_dialog", dialog.window, { do: "drag", from: { ref }, to });
+    });
+    return `${files.length} files in the list`;
+  } finally {
+    close(t, dialog.window);
+  }
+});
+
 check("a Control Panel page is look only", async (t) => {
   const window = await opened(
     t,
