@@ -8,6 +8,9 @@ on:
         description: Release tag that holds the installer
         required: true
         default: v0.1.0-windows-test.1
+      parts:
+        description: Which parts run, as a JSON list
+        default: '["smoke", "features", "computer"]'
 permissions:
   contents: read
 jobs:
@@ -16,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [smoke, features, computer]
+        part: ${{ fromJSON(inputs.parts) }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
