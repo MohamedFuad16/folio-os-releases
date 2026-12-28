@@ -67,7 +67,7 @@ jobs:
           "APPDIR=$dir" >> $env:GITHUB_ENV
           "UNINSTALL=$($key.QuietUninstallString)" >> $env:GITHUB_ENV
       - name: Install Claude Code and Codex with their official installers
-        if: matrix.part == 'features'
+        if: startsWith(matrix.part, 'features')
         # A failure shows as a failed "was installed" check, and the other checks still run.
         continue-on-error: true
         timeout-minutes: 5
@@ -101,16 +101,18 @@ jobs:
           node test-windows/link-check.mjs 2>&1 | Tee-Object out/link.txt
           exit $LASTEXITCODE
       - name: Check the features
-        if: matrix.part == 'features'
+        if: startsWith(matrix.part, 'features')
         timeout-minutes: 12
         shell: pwsh
         env:
           # The script ends its own checks at this time, so that its results are always written.
           FEATURES_MINUTES: "10"
+          FEATURES_PICTURES: "4"
         run: |
           node test-windows/features.mjs 2>&1 | Tee-Object out/features.txt
           exit $LASTEXITCODE
       # Parts named picture-1, picture-2 and so on: the camera button of a browser tab, one app start each.
+      # features-2, features-3 and so on run the whole list again, for a fault that shows only sometimes.
       - name: Take pictures of a browser tab
         if: startsWith(matrix.part, 'picture')
         timeout-minutes: 6
