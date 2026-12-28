@@ -1,6 +1,6 @@
 name: Test Windows installer
 # The scripts run from test-windows/ of the repository this workflow is in: copy smoke.mjs,
-# link-check.mjs, features.mjs, features-more.mjs and computer-app.mjs from scripts/wintest/ there.
+# link-check.mjs, features.mjs, features-more.mjs, computer-app.mjs and live-panel.mjs from scripts/wintest/ there.
 on:
   workflow_dispatch:
     inputs:
@@ -10,12 +10,12 @@ on:
         default: v0.1.0-windows-test.1
       parts:
         description: Which parts run, as a JSON list
-        default: '["smoke", "features", "computer"]'
+        default: '["smoke", "features", "computer", "live"]'
 permissions:
   contents: read
 jobs:
   test:
-    # Three PCs side by side, so that no job passes 20 minutes and none disturbs another.
+    # Four PCs side by side, so that no job passes 20 minutes and none disturbs another.
     strategy:
       fail-fast: false
       matrix:
@@ -116,6 +116,13 @@ jobs:
         shell: pwsh
         run: |
           node test-windows/computer-app.mjs 2>&1 | Tee-Object out/computer.txt
+          exit $LASTEXITCODE
+      - name: Check the Live control panel
+        if: matrix.part == 'live'
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          node test-windows/live-panel.mjs 2>&1 | Tee-Object out/live.txt
           exit $LASTEXITCODE
       - name: Uninstall
         if: always() && env.APPDIR != ''
