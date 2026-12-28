@@ -225,14 +225,14 @@ async function main() {
     NodePath.dirname(APP),
     "resources/server.asar/apps/server/dist/bin.mjs",
   );
-  child = NodeChildProcess.spawn(APP, [entry, "--bootstrap-fd", "0", "--base-dir", baseDir], {
+  child = NodeChildProcess.spawn(APP, [entry, "--bootstrap-fd", "3", "--base-dir", baseDir], {
     cwd: project,
     env,
-    stdio: ["pipe", "ignore", "ignore"],
+    stdio: ["ignore", "ignore", "ignore", "pipe"],
     windowsHide: true,
   });
-  // The pipe stays open: the server ends when the program that started it goes away.
-  child.stdin.write(
+  // Over the fourth channel, as the app does it.
+  child.stdio[3].end(
     `${JSON.stringify({
       mode: "desktop",
       noBrowser: true,
@@ -255,6 +255,8 @@ async function main() {
         subject_token_type: "urn:folio-os:params:oauth:token-type:environment-bootstrap",
         requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
       }),
+      // A server that is still starting can leave a request without an answer.
+      signal: AbortSignal.timeout(3000),
     });
     return response.ok && (await response.json()).access_token;
   });
