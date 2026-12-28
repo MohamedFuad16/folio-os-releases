@@ -1,0 +1,40 @@
+name: Test the Windows control helper
+# Runs test-windows/computer-check.mjs against the helper of one pre-release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag that holds folio-computer.exe
+        required: true
+permissions:
+  contents: read
+jobs:
+  computer:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Download the helper
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          New-Item -ItemType Directory dl, out | Out-Null
+          gh release download $env:TAG -R $env:GITHUB_REPOSITORY -p 'folio-computer.exe' -D dl
+          "FOLIO_COMPUTER_EXE=$((Get-Item dl\folio-computer.exe).FullName)" >> $env:GITHUB_ENV
+      - name: Check it
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          node test-windows/computer-check.mjs 2>&1 | Tee-Object out/computer.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-computer
+          path: out
+          retention-days: 3
