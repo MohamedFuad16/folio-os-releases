@@ -140,6 +140,8 @@ $new.add_Click({ $script:menu++ })
 $field = make 'TextBox' 130 40 380 24 $null
 $field.AccessibleName = '名前の欄'
 $field.MaxLength = 0
+$script:chords = @()
+$field.add_KeyDown({ if (($_.Control -or $_.Shift) -and $_.KeyCode -notin 'ControlKey', 'ShiftKey') { $script:chords += [string]$_.KeyData } })
 [void](make 'Label' 20 80 100 20 'パスワード')
 $secret = make 'TextBox' 130 80 380 24 '__SECRET__'
 $secret.AccessibleName = 'パスワードの欄'
@@ -151,6 +153,7 @@ $box = make 'CheckBox' 130 170 200 24 '同意する'
 $list = make 'ListBox' 130 210 200 96 $null
 'りんご', 'みかん', 'ぶどう' | ForEach-Object { [void]$list.Items.Add($_) }
 1..40 | ForEach-Object { [void]$list.Items.Add("item $_") }
+$rich = make 'RichTextBox' 130 320 380 60 'old rich text'
 $form.Controls.Add($strip)
 $form.MainMenuStrip = $strip
 
@@ -164,7 +167,7 @@ $cover.add_MouseDown({ $script:coverClicks++ })
 
 function command($line) {
   switch ($line.Split('#')[0]) {
-    'reset' { $field.Text = ''; $field.Focus() | Out-Null }
+    'reset' { $field.Text = ''; $field.Focus() | Out-Null; $script:chords = @() }
     'cover' {
       $at = $button.PointToScreen((New-Object Drawing.Point(0, 0)))
       $cover.SetBounds($at.X - 60, $at.Y - 80, 300, 220)
@@ -208,6 +211,7 @@ $timer.add_Tick({
   $down = @(1..254 | Where-Object { [U]::GetAsyncKeyState($_) -band 0x8000 })
   $state = @{
     pid = $PID; done = $script:done; text = $field.Text; selection = $field.SelectionLength
+    chords = $script:chords; rich = $rich.Text
     secretKept = ($secret.Text -ceq '__SECRET__'); label = $label.Text; clicks = $script:clicks
     checked = $box.Checked; selected = [string]$list.SelectedItem; top = $list.TopIndex
     menu = $script:menu; coverClicks = $script:coverClicks; down = $down; shot = $script:shot
@@ -447,11 +451,35 @@ check("type, key and click: Japanese letter for letter", async (t) => {
     { do: "click", ref: seen.field().ref },
     { do: "type", text: "throw away" },
     { do: "key", keys: "ctrl+a" },
+  );
+  const chorded = await t.form.settled();
+  assert(
+    [chorded.chords].flat().includes("A, Control"),
+    `ctrl+a did not reach the field as such: ${chorded.chords}`,
+  );
+  // The plain text field of Windows PowerShell may not select all on ctrl+a, so the text is
+  // selected another way. ctrl+a itself is proved in Notepad.
+  await act(
+    t,
+    { do: "key", keys: "end" },
+    { do: "key", keys: "shift+home" },
     { do: "type", text: JAPANESE },
   );
   const state = await t.form.settled();
   assert(state.text === JAPANESE, `got ${JSON.stringify(state.text)}`);
   assert(state.down.length === 0, `still down: ${state.down}`);
+  return `the field got ctrl+a and selected ${chorded.selection} of 10 signs`;
+});
+
+check("setText replaces what a rich text field holds", async (t) => {
+  const seen = await look(t);
+  const fields = seen.all.filter(
+    (e) => e.role === "document" || (e.role === "edit" && !e.rest.includes("(password)")),
+  );
+  assert(fields.length === 2, `${fields.length} text fields`);
+  await act(t, { do: "setText", ref: fields[1].ref, text: "新しい文 new" });
+  const state = await t.form.settled();
+  assert(state.rich === "新しい文 new", `got ${JSON.stringify(state.rich)}`);
 });
 
 check("click by coordinates, wait until, drag, scroll", async (t) => {
@@ -689,7 +717,10 @@ check("launch Notepad from the Start menu, type Japanese, read it back", async (
   if (!before.includes(window.pid)) t.notepad = window.pid;
   assert(window.access === "full", `access ${window.access}`);
   await sleep(1500);
+  t.notepadWindow = window.window;
+  // Words are there first, so that the text is right only if ctrl+a selected them.
   const steps = [
+    { do: "type", text: "old words" },
     { do: "key", keys: "ctrl+a" },
     { do: "type", text: JAPANESE },
   ];
@@ -700,6 +731,58 @@ check("launch Notepad from the Start menu, type Japanese, read it back", async (
   assert(field, "the text of Notepad is not in the tree");
   const value = JSON.parse(`"${field.value}"`);
   assert(value === JAPANESE, `got ${JSON.stringify(value.slice(0, 120))}`);
+});
+
+check("2,000 Japanese signs through type, letter for letter", async (t) => {
+  assert(t.notepadWindow, "Notepad did not open");
+  const sentence =
+    "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ、ａｂｃ１２３ｱｲｳ。";
+  const text = sentence.repeat(Math.ceil(2000 / sentence.length)).slice(0, 2000);
+  const run = (...steps) => t.helper.ok("act", { window: t.notepadWindow, steps }, 150_000);
+  await run({ do: "key", keys: "ctrl+a" });
+  const from = performance.now();
+  await run({ do: "type", text });
+  const took = performance.now() - from;
+  await sleep(500);
+  await run({ do: "key", keys: "ctrl+a" }, { do: "key", keys: "ctrl+c" });
+  await sleep(300);
+  // The tree cuts a long value, the clipboard holds all of it.
+  const copied = NodeChildProcess.execFileSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Write((Get-Clipboard -Raw))",
+    ],
+    { encoding: "utf8", timeout: 30_000 },
+  );
+  let at = 0;
+  while (at < text.length && copied[at] === text[at]) at++;
+  assert(
+    copied === text,
+    `differs at sign ${at}, ${copied.length} signs instead of ${text.length}`,
+  );
+  return `${(took / 1000).toFixed(1)} s, ${(took / text.length).toFixed(1)} ms a sign`;
+});
+
+check("speed: look, one click, picture (median of 10)", async (t) => {
+  await look(t);
+  const median = async (work) => {
+    const times = [];
+    for (let i = 0; i < 10; i++) {
+      const from = performance.now();
+      await work();
+      times.push(performance.now() - from);
+    }
+    times.sort((a, b) => a - b);
+    return Math.round((times[4] + times[5]) / 2);
+  };
+  const looked = await median(() => look(t));
+  const at = centre((await look(t)).find("button", "保存する").box);
+  const clicked = await median(() => act(t, { do: "click", ...at }));
+  const pictured = await median(() => t.helper.ok("picture", { window: t.window }));
+  return `look ${looked} ms, act with one click ${clicked} ms, picture ${pictured} ms`;
 });
 
 check("a hung app gets an answer, and the helper goes on", async (t) => {
