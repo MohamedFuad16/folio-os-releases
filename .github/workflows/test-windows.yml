@@ -1,4 +1,6 @@
 name: Test Windows installer
+# The scripts run from test-windows/ of the repository this workflow is in: copy smoke.mjs,
+# link-check.mjs and features.mjs from scripts/wintest/ there.
 on:
   workflow_dispatch:
     inputs:
@@ -9,15 +11,21 @@ on:
 permissions:
   contents: read
 jobs:
-  smoke:
+  test:
+    # Two PCs side by side, so that neither job passes 20 minutes and neither disturbs the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [smoke, features]
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Download and verify the installer
+        timeout-minutes: 5
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -32,6 +40,7 @@ jobs:
           if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $want) { throw 'checksum differs' }
           "signature: $((Get-AuthenticodeSignature $exe).Status)" | Tee-Object out\install.txt
       - name: Install silently
+        timeout-minutes: 6
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -54,18 +63,50 @@ jobs:
           "APP=$($app.FullName)" >> $env:GITHUB_ENV
           "APPDIR=$dir" >> $env:GITHUB_ENV
           "UNINSTALL=$($key.QuietUninstallString)" >> $env:GITHUB_ENV
+      - name: Install Claude Code and Codex with their official installers
+        if: matrix.part == 'features'
+        # A failure shows as a failed "was installed" check, and the other checks still run.
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          CODEX_NON_INTERACTIVE: "1"
+        run: |
+          foreach ($url in 'https://claude.ai/install.ps1', 'https://chatgpt.com/codex/install.ps1') {
+            try { & ([scriptblock]::Create((Invoke-RestMethod $url))) } catch { "installer failed: $url $_" }
+          }
+          # The installers change the user's PATH, which this job does not read again by itself.
+          $have = $env:Path -split ';'
+          $new = @("$env:USERPROFILE\.local\bin") + ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';')
+          $new | Where-Object { $_ -and (Test-Path $_) -and ($have -notcontains $_) } | Select-Object -Unique |
+            ForEach-Object { $_ >> $env:GITHUB_PATH }
       - name: Install the driver
+        timeout-minutes: 3
         run: npm install --no-save --no-package-lock playwright-core@1.64.1
       - name: Drive the app
+        if: matrix.part == 'smoke'
+        timeout-minutes: 10
         run: node test-windows/smoke.mjs
       - name: Pair two servers with the installed helper
-        if: always()
+        if: always() && matrix.part == 'smoke' && env.APP != ''
+        timeout-minutes: 7
         shell: pwsh
         run: |
           node test-windows/link-check.mjs 2>&1 | Tee-Object out/link.txt
           exit $LASTEXITCODE
+      - name: Check the features
+        if: matrix.part == 'features'
+        timeout-minutes: 12
+        shell: pwsh
+        env:
+          # The script ends its own checks at this time, so that its results are always written.
+          FEATURES_MINUTES: "10"
+        run: |
+          node test-windows/features.mjs 2>&1 | Tee-Object out/features.txt
+          exit $LASTEXITCODE
       - name: Uninstall
         if: always() && env.APPDIR != ''
+        timeout-minutes: 3
         shell: pwsh
         run: |
           Get-Process | Where-Object { $_.Path -like "$env:APPDIR\*" } | Stop-Process -Force
@@ -78,6 +119,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-smoke
+          name: windows-${{ matrix.part }}
           path: out
           retention-days: 3
