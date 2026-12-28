@@ -405,7 +405,9 @@ export async function addProject(rpc, folder, title) {
   return projectId;
 }
 
-const git = (cwd, ...args) => run("git.exe", ["-C", cwd, "-c", "core.quotepath=false", ...args]);
+// The files check leaves a path over 260 characters, which git reads only with core.longpaths.
+const git = (cwd, ...args) =>
+  run("git.exe", ["-C", cwd, "-c", "core.quotepath=false", "-c", "core.longpaths=true", ...args]);
 
 const ownIdentity = async (folder) => {
   await git(folder, "config", "user.name", "Wintest");
@@ -734,11 +736,10 @@ async function checkFiles(state, t) {
   t.ok("the upload can be deleted", true);
 }
 
-async function checkTerminal(state, t) {
-  const main = await server(state);
-  const { folder } = await project(state);
-  const id = { threadId: "wintest-terminal", terminalId: "term-1" };
-  const opened = await main.rpc.call("terminal.open", { ...id, cwd: folder, cols: 200, rows: 40 });
+/** A terminal of the app in a folder. `type` passes when `expected` shows after the line. */
+async function terminalIn(main, t, threadId, cwd) {
+  const id = { threadId, terminalId: "term-1" };
+  const opened = await main.rpc.call("terminal.open", { ...id, cwd, cols: 200, rows: 40 });
   t.defer(() => main.rpc.call("terminal.close", id).catch(() => {}));
   let output = "";
   main.rpc
@@ -760,6 +761,13 @@ async function checkTerminal(state, t) {
     );
     t.ok(label, seen, seen ? "" : redact(stripAnsi(output).slice(-300)));
   };
+  return { id, opened, type };
+}
+
+async function checkTerminal(state, t) {
+  const main = await server(state);
+  const { folder } = await project(state);
+  const { id, opened, type } = await terminalIn(main, t, "wintest-terminal", folder);
   // Each expected text differs from what is typed, so the echo of the line cannot pass.
   await type(`"PS=$($PSVersionTable.PSEdition)"`, "PS=Core", "PowerShell 7 starts");
   await type(`Write-Output ('日本' + '語の出力')`, "日本語の出力", "PowerShell prints Japanese");
@@ -834,6 +842,14 @@ async function checkGit(state, t) {
   );
   const dirty = await git(tree, "status", "--porcelain");
   t.ok("the worktree is clean", dirty === "", dirty.slice(0, 200));
+  // The git of a terminal is the git of an agent. A long file must not look deleted there.
+  const shell = await terminalIn(main, t, "wintest-git-terminal", tree);
+  await shell.type(
+    '"DIRTY=$(@(git status --porcelain).Count)"',
+    "DIRTY=0",
+    "a terminal's own git sees the worktree as clean",
+  );
+  await main.rpc.call("terminal.close", shell.id);
   await main.rpc.call("vcs.removeWorktree", { cwd: folder, path: tree, force: true });
   t.ok(
     "removing it keeps the note of the project",
