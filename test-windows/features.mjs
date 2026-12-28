@@ -1041,6 +1041,8 @@ export function toolkitServer(state) {
     const drive = NodePath.parse(user).root.replace(/\\$/, "");
     const main = await startServer(state, "toolkit", {
       USERPROFILE: user,
+      // Codex on Windows asks the system for the user folder, so this one must be named for it.
+      CODEX_HOME: NodePath.join(user, ".codex"),
       HOME: user,
       HOMEDRIVE: drive,
       HOMEPATH: user.slice(drive.length),
