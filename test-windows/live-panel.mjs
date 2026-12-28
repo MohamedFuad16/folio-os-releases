@@ -349,9 +349,8 @@ async function openPanel() {
 }
 
 /** The system lists the panel's window, or its page says it is visible. */
-const panelShown = async () =>
-  (await panelWindows()).length > 0 ||
-  (panels().length > 0 && (await panels()[0].evaluate(VISIBLE)));
+// Asked of the system only: the page of a hidden window can still call itself visible.
+const panelShown = async () => (await panelWindows()).length > 0;
 const panelGone = async () => !(await panelShown());
 
 /** A press or the bridge call must open nothing. */
@@ -715,7 +714,7 @@ async function japanese() {
     .split("\n")
     // This line holds the name of an app, which is not the interface's text.
     .filter((line) => !line.startsWith("手前のアプリ"))
-    .map((line) => line.replace(/\b(Claude|Folio( OS)?|Esc|PC|Mac)\b/g, ""))
+    .map((line) => line.replace(/\b(Claude|Folio( OS)?|Esc|PC|Mac|Wispr Flow|Typeless)\b/g, ""))
     .filter((line) =>
       /[A-Za-z]{2,}[ ,]+[A-Za-z]{2,}|^\s*(Send|Stop|Retry|Close|Settings|Working|Done)\b/.test(
         line,
