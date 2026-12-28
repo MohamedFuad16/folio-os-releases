@@ -138,7 +138,7 @@ foreach($n in 'folio-plant-old','folio-plant-link'){ foreach($i in @(Get-ChildIt
       await shot("cleanup-confirm");
       await use((p) => p.getByRole("button", { name: /^Move 1 to Recycle Bin$/ }).click({ timeout: 8000 }));
       let after = "";
-      for (let i = 0; i < 120; i++) { await sleep(1000); after = await body(); if (/Moved 1 item|Nothing was removed|refused|failed/i.test(after)) break; }
+      for (let i = 0; i < 120; i++) { await sleep(1000); after = await body(); if (!/Moving…/.test(after) && /Moved \d+ item|Nothing was removed|not moved|could not/i.test(after)) break; }
       fs.writeFileSync(path.join(out, "text-cleanup-after.txt"), redact(after.slice(0, 20000)));
       await shot("cleanup-after");
       check("page says it moved one item", /Moved 1 item/.test(after), (after.match(/[^\n]*(Moved|removed|refused|failed)[^\n]*/i) ?? [""])[0].slice(0, 200));
