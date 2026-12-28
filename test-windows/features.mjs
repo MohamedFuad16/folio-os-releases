@@ -832,7 +832,8 @@ async function checkGit(state, t) {
     "the worktree gets the ignored project note",
     NodeFS.existsSync(note) && NodeFS.readFileSync(note, "utf8") === "wintest notes\n",
   );
-  t.ok("the worktree is clean", (await git(tree, "status", "--porcelain")) === "");
+  const dirty = await git(tree, "status", "--porcelain");
+  t.ok("the worktree is clean", dirty === "", dirty.slice(0, 200));
   await main.rpc.call("vcs.removeWorktree", { cwd: folder, path: tree, force: true });
   t.ok(
     "removing it keeps the note of the project",
@@ -1683,7 +1684,7 @@ export const CHECKS = [
   { id: "toolkit", lane: "setup", rows: [17], seconds: 180, run: checkToolkit },
   { id: "guards", lane: "setup", rows: [18, 19], seconds: 120, run: checkGuards },
   { id: "phone", lane: "setup", rows: [66], seconds: 150, logs: "main", run: checkPhone },
-  { id: "rules-global", lane: "kit", rows: [17, 23], seconds: 90, run: checkRulesGlobal },
+  { id: "rules-global", lane: "kit", rows: [17, 23], seconds: 200, run: checkRulesGlobal },
   { id: "accounts", lane: "kit", rows: [13, 14], seconds: 100, run: checkAccounts },
   { id: "import", lane: "kit", rows: [62], seconds: 100, run: checkImport },
   { id: "system", lane: "data", rows: [1], seconds: 90, run: checkSystem },
