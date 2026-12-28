@@ -147,6 +147,16 @@ foreach($n in 'folio-plant-old','folio-plant-link'){ foreach($i in @(Get-ChildIt
       check("planted folder is in the Recycle Bin", bin.includes("folio-plant-old"), bin.trim().slice(0, 160));
     } else check("planted folder can be selected", false);
     check("folder behind the link is untouched", fs.existsSync(path.join(keep, "keep.txt")) && fs.existsSync(path.join(temp, "folio-plant-link", "data.bin")));
+    // My computers: the real helper starts and shows the fingerprint of this PC. No picture and no code: they would be public.
+    await use((p) => p.evaluate(() => { location.hash = "#/settings/connections"; }));
+    await sleep(3500);
+    const link = await use((p) => p.getByRole("switch", { name: /My computers/ }).first().click({ timeout: 8000 }).then(() => true, () => false));
+    let own = "";
+    for (let i = 0; i < 20 && !own; i++) { await sleep(1000); own = ((await body()).match(/Fingerprint of [^\n]*?: ([0-9a-f]{4}(?: [0-9a-f]{4})+)/) ?? ["", ""])[1]; }
+    const helpers = ps(`(Get-Process folio-link -ErrorAction SilentlyContinue | Measure-Object).Count`).trim();
+    check("My computers can be turned on", link && own.length > 0, `helper processes ${helpers}`);
+    const failure = (await body()).split("\n").find((l) => /could not|cannot|not supported/i.test(l) && /computer|helper/i.test(l));
+    check("My computers shows no failure", !failure, (failure ?? "").slice(0, 200));
     check("no page errors", errors.length === 0, redact(errors.join(" | ").slice(0, 600)));
     screen("80-screen.png");
     // What a click on X sends. window.close() inside the page would skip the app's own rule.
