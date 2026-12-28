@@ -1592,11 +1592,29 @@ async function checkBrowserTab(state, t) {
   );
   t.ok("the app's browser tab opens a local page", true);
   await sleep(2500);
-  await page
-    .getByRole("button", { name: /Capture screenshot/ })
-    .first()
-    .click({ timeout: 10_000 });
-  await page.getByText("Screenshot saved").first().waitFor({ timeout: 15_000 });
+  // A PC without a graphics card refuses the first way in about one of three app starts, so the
+  // `picture` parts of the workflow repeat this. The log says when the second way took it.
+  const pictures = Number(process.env.FEATURES_PICTURES || 1);
+  const saved = page.getByText("Screenshot saved").first();
+  for (let taken = 0; taken < pictures; taken += 1) {
+    const started = Date.now();
+    await page
+      .getByRole("button", { name: /Capture screenshot/ })
+      .first()
+      .click({ timeout: 10_000 });
+    await saved.waitFor({ timeout: 15_000 });
+    if (pictures > 1) t.note(`picture ${taken + 1} took ${Date.now() - started} ms`);
+    if (taken + 1 < pictures) await saved.waitFor({ state: "hidden", timeout: 20_000 });
+  }
+  if (pictures > 1) {
+    const dir = state.logs.get("desktop")?.dir;
+    const logs = dir ? NodeFS.readdirSync(dir).filter((name) => /\.(log|ndjson)/.test(name)) : [];
+    const second = logs
+      .map((name) => NodeFS.readFileSync(NodePath.join(dir, name), "utf8"))
+      .join("\n")
+      .split("Preview picture taken through DevTools").length;
+    t.note(`${second - 1} of ${pictures} pictures needed the second way`);
+  }
   t.ok("the browser tab takes a picture", true);
   await app.shot("browser-tab");
 }
