@@ -139,6 +139,14 @@ jobs:
         timeout-minutes: 6
         shell: pwsh
         run: |
+          # Windows Server denies the microphone to every app until its privacy setting is on.
+          foreach ($root in 'HKLM:', 'HKCU:') {
+            $key = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+            foreach ($path in $key, "$key\NonPackaged") {
+              if (-not (Test-Path $path)) { New-Item $path -Force | Out-Null }
+              Set-ItemProperty $path -Name Value -Value Allow
+            }
+          }
           node test-windows/voice.mjs 2>&1 | Tee-Object out/voice.txt
           exit $LASTEXITCODE
       - name: Uninstall
