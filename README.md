@@ -1,10 +1,12 @@
 # Folio OS
 
-Folio OS is a Mac app that runs coding agents such as Claude and Codex and shows their work in one window. The agents run on your Mac, and you can follow them from your iPhone or from another Mac.
+Folio OS is an app for Mac and Windows that runs coding agents such as Claude and Codex and shows their work in one window. The agents run on your computer, and you can follow them from your iPhone or from another computer.
 
-You need a Mac with Apple silicon.
+You need a Mac with Apple silicon, or a PC with 64-bit Windows 10 or 11.
 
 ## Install
+
+### Mac
 
 Open Terminal and paste this line:
 
@@ -24,6 +26,17 @@ It downloads the newest version, checks it, puts it into Applications and opens 
 
 Folio OS is not signed with an Apple Developer ID and is not notarized by Apple. This is why macOS asks. The install line above checks the download against the checksum of the release instead.
 
+### Windows
+
+1. Download the `.exe` file from [Releases](https://github.com/MohamedFuad16/folio-os-releases/releases/latest).
+2. Open it. Windows can show "Windows protected your PC", because the installer has no paid signature. Choose **More info**, then **Run anyway**, only if you downloaded the file from that page.
+
+`SHA256SUMS-windows` on the same page has the checksum. The Windows version is new. The release notes say what a PC cannot do yet.
+
+## Connect your iPhone
+
+On the Mac open **Settings**, **Connections**, **iPhone app** to put the app on your iPhone. You need Xcode and an Apple ID. Then choose **Connect your iPhone** and scan the code. It works on every network, without Tailscale or an account.
+
 ## Your app was moved to the Trash?
 
 Versions 0.0.92 and 0.0.93 were signed with a developer certificate that was meant for test devices only. Apple revoked that certificate. macOS then treats both versions as malware and removes them. This was our mistake, and nothing you did.
@@ -36,7 +49,7 @@ macOS can ask you again for permissions such as folder access or notifications. 
 
 Folio OS looks for new versions by itself and downloads them. When one is ready, click **Restart to update**. Running agents are stopped for the restart.
 
-Versions up to 0.0.97 cannot install an update by themselves. Run the install line once. Updates from then on work inside the app.
+On a Mac, versions up to 0.1.2 can fail to install an update by themselves. Run the install line once. Updates from then on work inside the app.
 
 If an update cannot be installed, the app says why. The install line always works as a second way.
 
@@ -54,6 +67,8 @@ Move Folio OS to Applications before you update. An app that runs from the disk 
 
 If you installed the `folio-os` command in Settings, choose **Remove** there before you delete the app.
 
+On Windows, remove Folio OS in **Settings**, **Apps**. Your data stays in the folders `.folio-os` in your user folder and `folio-os` in `%APPDATA%`.
+
 ## What stays on your Mac
 
 | What | Where |
@@ -69,11 +84,13 @@ Updating or reinstalling does not touch any of these. The AI services you connec
 
 # Folio OS（日本語）
 
-Folio OSは、ClaudeやCodexなどのコーディングエージェントを動かし、その作業を1つのウィンドウで表示するMacアプリです。エージェントはあなたのMacで動き、iPhoneや別のMacから様子を確認できます。
+Folio OSは、ClaudeやCodexなどのコーディングエージェントを動かし、その作業を1つのウィンドウで表示する、MacとWindowsのアプリです。エージェントはあなたのコンピュータで動き、iPhoneや別のコンピュータから様子を確認できます。
 
-Appleシリコン搭載のMacが必要です。
+Appleシリコン搭載のMac、または64ビット版のWindows 10か11が必要です。
 
 ## インストール
+
+### Mac
 
 ターミナルを開いて、次の1行を貼り付けてください。
 
@@ -93,6 +110,17 @@ curl -fsSL https://raw.githubusercontent.com/MohamedFuad16/folio-os-releases/mai
 
 Folio OSはAppleのDeveloper IDで署名されておらず、Appleの公証も受けていません。そのためmacOSが確認を求めます。上のインストール用の1行は、代わりにダウンロードをリリースのチェックサムと照合します。
 
+### Windows
+
+1. [Releases](https://github.com/MohamedFuad16/folio-os-releases/releases/latest) から `.exe` ファイルをダウンロードします。
+2. ファイルを開きます。インストーラーには有料の署名がないため、「WindowsによってPCが保護されました」と表示されることがあります。このページからダウンロードした場合だけ、「詳細情報」→「実行」を選んでください。
+
+チェックサムは同じページの`SHA256SUMS-windows`にあります。Windows版は新しく、まだ使えない機能はリリースノートに書いてあります。
+
+## iPhoneを接続する
+
+Macで「設定」→「接続」→「iPhoneアプリ」を開き、iPhoneにアプリを入れます。XcodeとApple IDが必要です。次に「iPhoneを接続」を選び、コードを読み取ってください。Tailscaleもアカウントもなしで、どのネットワークからでも使えます。
+
 ## アプリがゴミ箱に移動された場合
 
 バージョン0.0.92と0.0.93は、テスト端末専用の開発者証明書で署名されていました。Appleがその証明書を失効させたため、macOSはこの2つのバージョンをマルウェアとして扱い、削除します。これは私たちの誤りで、あなたの操作が原因ではありません。
@@ -105,7 +133,7 @@ macOSがフォルダへのアクセスや通知などの許可をもう一度求
 
 Folio OSは新しいバージョンを自動で確認し、ダウンロードします。準備ができたら**「再起動してアップデート」**をクリックしてください。再起動の間、動いているエージェントは停止します。
 
-0.0.97以前のバージョンは、自分でアップデートをインストールできません。インストール用の1行を一度だけ実行してください。以降はアプリの中でアップデートできます。
+Macの0.1.2以前のバージョンでは、アプリ内のアップデートに失敗することがあります。インストール用の1行を一度だけ実行してください。以降はアプリの中でアップデートできます。
 
 インストールできない場合は、アプリが理由を表示します。インストール用の1行はいつでも使えます。
 
@@ -122,6 +150,8 @@ Folio OSは新しいバージョンを自動で確認し、ダウンロードし
    - `~/Library/Application Support/folio-os`
 
 設定で `folio-os` コマンドをインストールした場合は、アプリを削除する前に、そこで**削除**を選んでください。
+
+Windowsでは、「設定」→「アプリ」から削除します。データは、ユーザーフォルダの`.folio-os`と`%APPDATA%`の`folio-os`に残ります。
 
 ## Macに残るもの
 
