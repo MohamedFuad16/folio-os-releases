@@ -1,6 +1,6 @@
 name: Test Windows installer
 # The scripts run from test-windows/ of the repository this workflow is in: copy smoke.mjs,
-# link-check.mjs and features.mjs from scripts/wintest/ there.
+# link-check.mjs, features.mjs and features-more.mjs from scripts/wintest/ there.
 on:
   workflow_dispatch:
     inputs:
@@ -72,14 +72,17 @@ jobs:
         env:
           CODEX_NON_INTERACTIVE: "1"
         run: |
+          # Read before the installers: Codex's adds its folder to this session's PATH, and a folder
+          # that already looked known would never reach the later steps.
+          $have = $env:Path -split ';'
           foreach ($url in 'https://claude.ai/install.ps1', 'https://chatgpt.com/codex/install.ps1') {
             try { & ([scriptblock]::Create((Invoke-RestMethod $url))) } catch { "installer failed: $url $_" }
           }
           # The installers change the user's PATH, which this job does not read again by itself.
-          $have = $env:Path -split ';'
-          $new = @("$env:USERPROFILE\.local\bin") + ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';')
+          $new = @("$env:USERPROFILE\.local\bin") + ($env:Path -split ';') +
+            ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';')
           $new | Where-Object { $_ -and (Test-Path $_) -and ($have -notcontains $_) } | Select-Object -Unique |
-            ForEach-Object { $_ >> $env:GITHUB_PATH }
+            ForEach-Object { "added to PATH: $_"; $_ >> $env:GITHUB_PATH }
       - name: Install the driver
         timeout-minutes: 3
         run: npm install --no-save --no-package-lock playwright-core@1.64.1
