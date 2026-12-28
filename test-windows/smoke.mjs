@@ -6,7 +6,8 @@ import { chromium } from "playwright-core";
 
 const exe = process.env.APP;
 const out = path.resolve("out");
-const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "folio-"));
+// Inside the user folder, as on a real PC: My computers refuses a Folio folder that other users can read.
+const root = fs.mkdtempSync(path.join(process.env.USERPROFILE, "folio-smoke-"));
 const appData = path.join(root, "appdata");
 const home = path.join(root, "folio-home");
 fs.mkdirSync(appData, { recursive: true });
@@ -155,8 +156,8 @@ foreach($n in 'folio-plant-old','folio-plant-link'){ foreach($i in @(Get-ChildIt
     for (let i = 0; i < 20 && !own; i++) { await sleep(1000); own = ((await body()).match(/Fingerprint of [^\n]*?: ([0-9a-f]{4}(?: [0-9a-f]{4})+)/) ?? ["", ""])[1]; }
     const helpers = ps(`(Get-Process folio-link -ErrorAction SilentlyContinue | Measure-Object).Count`).trim();
     check("My computers can be turned on", link && own.length > 0, `helper processes ${helpers}`);
-    const failure = (await body()).split("\n").find((l) => /could not|cannot|not supported/i.test(l) && /computer|helper/i.test(l));
-    check("My computers shows no failure", !failure, (failure ?? "").slice(0, 200));
+    const alerts = await use((p) => p.getByRole("alert").allInnerTexts());
+    check("My computers shows no failure", alerts.length === 0, alerts.join(" | ").slice(0, 200));
     check("no page errors", errors.length === 0, redact(errors.join(" | ").slice(0, 600)));
     screen("80-screen.png");
     // What a click on X sends. window.close() inside the page would skip the app's own rule.
