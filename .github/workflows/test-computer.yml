@@ -1,5 +1,5 @@
 name: Test the Windows control helper
-# Runs test-windows/computer-check.mjs against the helper of one pre-release.
+# Runs the checks in test-windows against the helper of one pre-release, each on its own machine.
 on:
   workflow_dispatch:
     inputs:
@@ -12,6 +12,10 @@ jobs:
   computer:
     runs-on: windows-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [computer-check, computer-address]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v5
@@ -30,11 +34,11 @@ jobs:
         timeout-minutes: 8
         shell: pwsh
         run: |
-          node test-windows/computer-check.mjs 2>&1 | Tee-Object out/computer.txt
+          node test-windows/${{ matrix.check }}.mjs 2>&1 | Tee-Object out/${{ matrix.check }}.txt
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-computer
+          name: windows-${{ matrix.check }}
           path: out
           retention-days: 3
