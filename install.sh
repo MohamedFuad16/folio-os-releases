@@ -106,10 +106,12 @@ discard() {
 set_aside() {
   discard "$1" "$2" || mv "$1" "$applications/.$2 $(date +%Y-%m-%d-%H%M%S)-$$.app"
 }
-# The user of every process of the installed app.
+# The user of every process of the installed app. The crash reporter does not count: it lives on
+# while any program that the app started still runs, and it needs no file of the bundle.
 app_processes() {
   ps -axo uid=,command= | ONE="$installed/Contents/" TWO="$previous/Contents/" awk '
     { uid = $1; sub(/^ *[0-9]+ +/, "")
+      if (index($0, "/chrome_crashpad_handler")) next
       if (index($0, ENVIRON["ONE"]) == 1 || index($0, ENVIRON["TWO"]) == 1) print uid }'
 }
 quit_app() {
@@ -219,7 +221,7 @@ main() {
   # A power cut in an update left the old app under another name. Put it back
   # first, so a failed download still leaves an app that opens.
   if [ -d "$previous" ] && [ ! -e "$installed" ] &&
-    ! ps -axo command= | TWO="$previous/Contents/" awk 'index($0, ENVIRON["TWO"]) == 1 { f = 1 } END { exit !f }'; then
+    ! ps -axo command= | TWO="$previous/Contents/" awk 'index($0, ENVIRON["TWO"]) == 1 && !index($0, "/chrome_crashpad_handler") { f = 1 } END { exit !f }'; then
     mv "$previous" "$installed"
   fi
   work="$(mktemp -d)"
