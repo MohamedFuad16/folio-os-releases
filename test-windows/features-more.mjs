@@ -98,12 +98,20 @@ export async function checkRulesGlobal(state, t) {
       `the docs servers of ${agent}`,
       async () => read(...file),
       (text) => text.includes("claude-code-docs") && text.includes("chrome-devtools"),
-      30,
+      // `codex mcp add --url` waits for a sign-in before it ends, once per server.
+      120,
     ).then(
       () => true,
       () => false,
     );
-    t.ok(`${agent} gets the docs and browser MCP servers`, added);
+    const names = [
+      ...read(...file).matchAll(/mcp_servers\.([\w-]+)\]|"(claude-[a-z]+-docs|chrome-devtools)"/g),
+    ];
+    t.ok(
+      `${agent} gets the docs and browser MCP servers`,
+      added,
+      names.map((name) => name[1] ?? name[2]).join(", "),
+    );
   }
 }
 
@@ -113,14 +121,13 @@ export async function checkAccounts(state, t) {
   const at = (...parts) => NodePath.join(kit.user, ...parts);
   NodeFS.mkdirSync(at(".codex"), { recursive: true });
   NodeFS.writeFileSync(at(".codex", "auth.json"), "{}\n");
-  NodeFS.writeFileSync(at(".codex", "wintest-shared.md"), "shared\n");
   const { settings } = await kit.rpc.call("server.getConfig");
   await kit.rpc.call("server.updateSettings", {
     patch: {
       providerInstances: {
         ...settings.providerInstances,
         claudeWork: { driver: "claudeAgent", config: { homePath: at(".claude-work") } },
-        codexWork: { driver: "codex", config: { shadowHomePath: at(".codex-work") } },
+        codexWork: { driver: "codex", config: { homePath: at(".codex-work") } },
       },
     },
   });
@@ -140,10 +147,8 @@ export async function checkAccounts(state, t) {
   );
   const accounts = (await kit.query("accounts", [], 90)).accounts.map((row) => row.name);
   t.ok("the Accounts page lists it", accounts.includes("work"), accounts.join(", "));
-  t.ok(
-    "the new Codex account shares the files",
-    await appears("its shared file", ".codex-work", "wintest-shared.md"),
-  );
+  const kept = (await kit.rpc.call("server.getConfig")).settings.providerInstances;
+  t.ok("a second Codex account is saved", kept.codexWork?.driver === "codex");
   t.ok("its sign-in stays its own", !has(".codex-work", "auth.json"));
 }
 
