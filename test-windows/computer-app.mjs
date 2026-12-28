@@ -3,8 +3,8 @@
  *
  * The installed app's server starts in desktop mode, as the app starts it. A stand-in agent (a
  * small ACP program in place of the Grok CLI) takes one turn and never finishes it. The script
- * reads the MCP address and token that the server gave that agent, and calls the computer tools
- * with them. It answers the approval cards as the person would. No account, no model call.
+ * reads which MCP program the server gave that agent, runs it, and calls the computer tools
+ * through it. It answers the approval cards as the person would. No account, no model call.
  *
  * For a throwaway test PC, on an unlocked desktop. It opens Notepad, Command Prompt and
  * Character Map and does not close them. It never prints a token.
@@ -20,6 +20,7 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
 
 const APP = process.env.APP;
 // oxlint-disable-next-line folio/no-global-process-runtime -- A plain script on the test PC.
@@ -129,40 +130,46 @@ async function connect(port, token) {
   };
 }
 
-/** An MCP client over HTTP, with the headers the agent's session was given. */
+/** An MCP client over the bridge program that the server gave the agent, as the agent runs it. */
 async function mcp(server) {
-  const headers = {
-    ...Object.fromEntries(server.headers.map((header) => [header.name, header.value])),
-    "content-type": "application/json",
-    accept: "application/json, text/event-stream",
-  };
+  const bridge = NodeChildProcess.spawn(server.command, server.args, {
+    env: {
+      ...process.env,
+      ...Object.fromEntries(server.env.map((entry) => [entry.name, entry.value])),
+    },
+    stdio: ["pipe", "pipe", "ignore"],
+    windowsHide: true,
+  });
+  bridges.push(bridge);
+  const waiting = new Map();
+  NodeReadline.createInterface({ input: bridge.stdout }).on("line", (line) => {
+    const message = JSON.parse(line);
+    waiting.get(message.id)?.(message);
+    waiting.delete(message.id);
+  });
   let next = 0;
-  const send = async (method, params, notification = false) => {
+  const send = (method, params, notification = false) => {
     const id = notification ? undefined : (next += 1);
-    const response = await fetch(server.url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ jsonrpc: "2.0", ...(id ? { id } : {}), method, params }),
-      signal: AbortSignal.timeout(120_000),
-    });
-    const session = response.headers.get("mcp-session-id");
-    if (session) headers["mcp-session-id"] = session;
-    const text = await response.text();
+    bridge.stdin.write(
+      `${JSON.stringify({ jsonrpc: "2.0", ...(id ? { id } : {}), method, params })}\n`,
+    );
     if (!id) return undefined;
-    const messages = text.startsWith("{")
-      ? [JSON.parse(text)]
-      : [...text.matchAll(/^data: (.*)$/gm)].map((match) => JSON.parse(match[1]));
-    const answer = messages.find((message) => message.id === id);
-    if (!answer?.result) throw new Error(`${method}: ${JSON.stringify(answer?.error ?? text)}`);
-    return answer.result;
+    return new Promise((done, failed) => {
+      const late = setTimeout(() => failed(new Error(`${method}: no answer`)), 120_000);
+      waiting.set(id, (message) => {
+        clearTimeout(late);
+        if (message.result) done(message.result);
+        else failed(new Error(`${method}: ${JSON.stringify(message.error).slice(0, 400)}`));
+      });
+    });
   };
   const initialized = await send("initialize", {
     protocolVersion: "2025-06-18",
     capabilities: {},
     clientInfo: { name: "computer-app-check", version: "1" },
   });
-  headers["mcp-protocol-version"] = initialized.protocolVersion;
-  await send("notifications/initialized", {}, true);
+  if (!initialized.protocolVersion) throw new Error("the bridge gave no protocol version");
+  send("notifications/initialized", {}, true);
   return {
     list: () => send("tools/list", {}),
     tool: async (name, args = {}) => {
@@ -178,6 +185,7 @@ async function mcp(server) {
 const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.homedir(), "folio-computer-check-"));
 let child;
 let socket;
+const bridges = [];
 
 async function main() {
   const baseDir = NodePath.join(root, "folio");
@@ -458,7 +466,7 @@ try {
   check("the check ran to its end", false, error.message);
 } finally {
   socket?.close();
-  child?.stdin.end();
+  for (const bridge of bridges) bridge.kill();
   if (child?.pid) {
     NodeChildProcess.spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"]);
   }
