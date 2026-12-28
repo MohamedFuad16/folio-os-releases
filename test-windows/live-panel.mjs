@@ -650,7 +650,13 @@ async function hidesAndTurnsOff() {
     panels().length === 1 && (await panelWindows()).map((w) => w.id).join() === before,
   );
   if (keys && (await panelShown())) {
-    await pressShortcut(1500);
+    // Pressed in the panel. `pressShortcut` would bring Notepad to the front first, and a panel
+    // without the focus is brought back, not put away.
+    await ps(
+      ["0x11 $false", "0x12 $false", "0x20 $false", "0x20 $true", "0x12 $true", "0x11 $true"]
+        .map((key) => `Send-Key ${key}`)
+        .join("; "),
+    );
     check("6 the shortcut puts the panel away", await until(panelGone, 6));
     ({ page } = await openPanel());
     if (!page) return check("6 the panel opens after that", false);
