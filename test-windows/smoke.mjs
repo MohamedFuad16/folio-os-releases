@@ -101,7 +101,7 @@ try {
       await shot(`welcome-${step}`);
     }
     check("first start can be finished", !(await use((p) => p.evaluate(() => location.hash))).includes("welcome"));
-    for (const route of ["/", "/settings/general", "/settings/chat", "/settings/providers", "/settings/appearance", "/settings/keybindings", "/settings/notifications", "/settings/integrations", "/settings/storage", "/settings/diagnostics", "/settings/connections", "/folio", "/folio/mac-health", "/folio/servers", "/folio/accounts", "/folio/skills-hooks", "/folio/connectors", "/folio/cleanup", "/folio/mail", "/folio/library", "/folio/metrics"]) {
+    for (const route of ["/", "/settings/general", "/settings/chat", "/settings/providers", "/settings/appearance", "/settings/keybindings", "/settings/notifications", "/settings/integrations", "/settings/storage", "/settings/diagnostics", "/settings/connections", "/folio", "/folio/mac-health", "/folio/servers", "/folio/accounts", "/folio/skills-hooks", "/folio/connectors", "/folio/cleanup", "/folio/mail", "/folio/library", "/folio/metrics", "/folio/bots"]) {
       await use((p) => p.evaluate((r) => { location.hash = `#${r}`; }, route));
       // The PC reads its own numbers through PowerShell, which is slow on the first call.
       await sleep(1000);
