@@ -113,6 +113,40 @@ try {
       const mac = text.match(/[^\n]*\b(this Mac|Finder|Keychain|menu bar|Dock)\b[^\n]*/i);
       if (mac && route !== "/settings/connections") check(`no Mac words on ${route}`, false, mac[0].slice(0, 160));
     }
+    // Cleanup for real: an old folder goes to the Recycle Bin, a folder with a link inside stays.
+    const temp = path.join(process.env.USERPROFILE, "AppData", "Local", "Temp");
+    const keep = path.join(root, "must-stay");
+    ps(`$t='${temp}'; New-Item -ItemType Directory '${keep}' -Force | Out-Null; Set-Content '${keep}\\keep.txt' 'keep'
+foreach($n in 'folio-plant-old','folio-plant-link'){ New-Item -ItemType Directory "$t\\$n" -Force | Out-Null; [IO.File]::WriteAllBytes("$t\\$n\\data.bin",(New-Object byte[] 5000000)) }
+New-Item -ItemType Junction "$t\\folio-plant-link\\inside" -Target '${keep}' | Out-Null
+$d=(Get-Date).AddDays(-20)
+foreach($n in 'folio-plant-old','folio-plant-link'){ foreach($i in @(Get-ChildItem "$t\\$n" -Recurse -Force -Attributes !ReparsePoint)+@(Get-Item "$t\\$n")){ $i.CreationTime=$d; $i.LastWriteTime=$d } }`);
+    await use((p) => p.evaluate(() => { location.hash = "#/folio/cleanup"; }));
+    await sleep(3000);
+    await use((p) => p.getByRole("button", { name: /^(Run scan|Scan again)$/ }).first().click({ timeout: 15000 }));
+    let listed = "";
+    for (let i = 0; i < 90; i++) { await sleep(1000); listed = await body(); if (listed.includes("folio-plant-old")) break; }
+    fs.writeFileSync(path.join(out, "text-cleanup-scan.txt"), redact(listed.slice(0, 20000)));
+    check("scan lists the planted folder", listed.includes("folio-plant-old"));
+    await shot("cleanup-scan");
+    const box = (name) => use((p) => p.getByRole("checkbox", { name: new RegExp(name) }).first().isEnabled({ timeout: 4000 }).catch(() => null));
+    check("a folder with a link inside cannot be selected", (await box("folio-plant-link")) !== true, String(await box("folio-plant-link")));
+    if (await box("folio-plant-old")) {
+      await use((p) => p.getByRole("checkbox", { name: /folio-plant-old/ }).first().click());
+      await use((p) => p.getByRole("button", { name: /^Move to Recycle Bin/ }).first().click({ timeout: 8000 }));
+      await sleep(800);
+      await shot("cleanup-confirm");
+      await use((p) => p.getByRole("button", { name: /^Move 1 to Recycle Bin$/ }).click({ timeout: 8000 }));
+      let after = "";
+      for (let i = 0; i < 120; i++) { await sleep(1000); after = await body(); if (/Moved 1 item|Nothing was removed|refused|failed/i.test(after)) break; }
+      fs.writeFileSync(path.join(out, "text-cleanup-after.txt"), redact(after.slice(0, 20000)));
+      await shot("cleanup-after");
+      check("page says it moved one item", /Moved 1 item/.test(after), (after.match(/[^\n]*(Moved|removed|refused|failed)[^\n]*/i) ?? [""])[0].slice(0, 200));
+      check("planted folder is gone from Temp", !fs.existsSync(path.join(temp, "folio-plant-old")));
+      const bin = ps(`(New-Object -ComObject Shell.Application).Namespace(10).Items() | ForEach-Object { $_.Name }`);
+      check("planted folder is in the Recycle Bin", bin.includes("folio-plant-old"), bin.trim().slice(0, 160));
+    } else check("planted folder can be selected", false);
+    check("folder behind the link is untouched", fs.existsSync(path.join(keep, "keep.txt")) && fs.existsSync(path.join(temp, "folio-plant-link", "data.bin")));
     check("no page errors", errors.length === 0, redact(errors.join(" | ").slice(0, 600)));
     screen("80-screen.png");
     // What a click on X sends. window.close() inside the page would skip the app's own rule.
