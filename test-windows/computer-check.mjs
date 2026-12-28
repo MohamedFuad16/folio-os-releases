@@ -738,7 +738,7 @@ check("2,000 Japanese signs through type, letter for letter", async (t) => {
   const sentence =
     "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ、ａｂｃ１２３ｱｲｳ。";
   const text = sentence.repeat(Math.ceil(2000 / sentence.length)).slice(0, 2000);
-  const run = (...steps) => t.helper.ok("act", { window: t.notepadWindow, steps }, 150_000);
+  const run = (...steps) => t.helper.ok("act", { window: t.notepadWindow, steps }, 300_000);
   await run({ do: "key", keys: "ctrl+a" });
   const from = performance.now();
   await run({ do: "type", text });
@@ -763,7 +763,23 @@ check("2,000 Japanese signs through type, letter for letter", async (t) => {
     copied === text,
     `differs at sign ${at}, ${copied.length} signs instead of ${text.length}`,
   );
-  return `${(took / 1000).toFixed(1)} s, ${(took / text.length).toFixed(1)} ms a sign`;
+  const typed = `${(took / 1000).toFixed(1)} s, ${(took / text.length).toFixed(1)} ms a sign`;
+  // A stop in the middle of the portions.
+  await run({ do: "key", keys: "ctrl+a" });
+  const running = t.helper.call(
+    "act",
+    { window: t.notepadWindow, steps: [{ do: "type", text: text.repeat(5) }] },
+    300_000,
+  );
+  await sleep(500);
+  const stopped = performance.now();
+  const stop = t.helper.ok("stop");
+  const answer = await running;
+  const late = performance.now() - stopped;
+  await stop;
+  assert(answer.error === "stopped", `the long act answered ${answer.error ?? "ok"}`);
+  assert(late < 100, `stop took ${late.toFixed(0)} ms`);
+  return `${typed}, stop in ${late.toFixed(0)} ms after ${answer.steps?.[0]?.arrived ?? answer.sent} signs`;
 });
 
 check("speed: look, one click, picture (median of 10)", async (t) => {
@@ -782,7 +798,20 @@ check("speed: look, one click, picture (median of 10)", async (t) => {
   const at = centre((await look(t)).find("button", "保存する").box);
   const clicked = await median(() => act(t, { do: "click", ...at }));
   const pictured = await median(() => t.helper.ok("picture", { window: t.window }));
-  return `look ${looked} ms, act with one click ${clicked} ms, picture ${pictured} ms`;
+  const seen = await look(t);
+  const field = seen.field().ref;
+  let clicks = (await t.form.settled()).clicks;
+  const five = await median(() =>
+    act(
+      t,
+      { do: "focus" },
+      { do: "setText", ref: field, text: "five steps" },
+      { do: "key", keys: "end" },
+      { do: "click", ...at },
+      { do: "wait", until: { text: `Saved ${++clicks}` } },
+    ),
+  );
+  return `look ${looked} ms, act with one click ${clicked} ms, act with five steps ${five} ms, picture ${pictured} ms`;
 });
 
 check("a hung app gets an answer, and the helper goes on", async (t) => {
