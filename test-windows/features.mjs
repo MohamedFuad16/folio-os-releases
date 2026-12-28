@@ -21,6 +21,17 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
+import {
+  checkAccounts,
+  checkImport,
+  checkKeys,
+  checkKeyStore,
+  checkLibrary,
+  checkRulesGlobal,
+  checkRuns,
+  checkSystem,
+} from "./features-more.mjs";
+
 // ------------------------------------------------------------------ pure helpers
 
 /** What must not reach a public artifact. */
@@ -45,14 +56,14 @@ export const stripAnsi = (text) =>
 
 // Words that are wrong on any PC. A line that only names "a Mac" can be right: two computers link.
 const WRONG_ON_PC =
-  /\b(this Mac|your Mac|for Mac|Finder|Keychain|menu bar|Dock|Spotlight|launchd|LaunchAgents?|Homebrew|brew install|System Settings)\b|このMac|⌘/;
+  /\b(this Mac|your Mac|for Mac|per Mac|that Mac|(?:an)?other Mac|Mac's|Finder|Keychain|menu bar|Dock|Spotlight|launchd|LaunchAgents?|Homebrew|brew install|System Settings)\b|このMac|⌘/;
 
 /** Lines of a page's text that name a Mac thing: `wrong` fails the check, `all` is kept to read. */
 export function macWords(text) {
   const all = String(text)
     .split(/\r?\n/)
     .filter((line) =>
-      /\bMac|Finder|Keychain|menu bar|\bDock\b|Spotlight|launchd|Homebrew|⌘/.test(line),
+      /\bMac(s|Book)?\b|Finder|Keychain|menu bar|\bDock\b|Spotlight|launchd|Homebrew|⌘/.test(line),
     )
     .map((line) => line.trim().slice(0, 160));
   return { all, wrong: all.filter((line) => WRONG_ON_PC.test(line)) };
@@ -75,6 +86,31 @@ export function hookVerdict(code, stdout) {
   return "pass";
 }
 
+/** A failed RPC's own words and every field of its error. A defect has no `Fail` part. */
+export function rpcFailure(tag, cause) {
+  const parts = [cause].flat().flatMap((part) => part?.reasons ?? part?.failures ?? [part]);
+  const error = parts.find((part) => part?._tag === "Fail")?.error;
+  const why = error?.message ?? error?.failure ?? error?._tag ?? "failed";
+  return `${tag}: ${why} ${JSON.stringify(error ?? cause) ?? ""}`.slice(0, 1500);
+}
+
+/**
+ * The last lines of a server's output, fit for a public artifact: `serve` prints a pairing token, its
+ * address and that address as a QR code.
+ */
+export const logTail = (text, lines = 60) =>
+  redact(
+    stripAnsi(text)
+      .split(/\r?\n/)
+      .filter((line) => line && !/Token:|Pairing URL|Connection string|[▀▄█]/.test(line))
+      .slice(-lines)
+      .map((line) => line.slice(0, 1000))
+      .join("\n"),
+  );
+
+/** A git config with an identity: a fresh PC has none, and a commit fails without it. */
+const GIT_IDENTITY = "[user]\n\tname = Wintest\n\temail = wintest@example.invalid\n";
+
 export const versionIn = (text) => /\d+\.\d+\.\d+/.exec(String(text))?.[0] ?? null;
 
 export function parseArgs(argv) {
@@ -91,7 +127,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
 /** Never the sync form: it would stop the timer that ends a slow check. */
-const run = async (file, args, options = {}) =>
+export const run = async (file, args, options = {}) =>
   (
     await execFile(file, args, {
       encoding: "utf8",
@@ -114,7 +150,7 @@ const kill = (pid) =>
   run("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { timeout: 15_000 }).catch(() => {});
 
 /** Reads until `ready` says so, or fails with the last thing it saw. */
-async function waitFor(label, read, ready = Boolean, seconds = 60) {
+export async function waitFor(label, read, ready = Boolean, seconds = 60) {
   const end = Date.now() + seconds * 1000;
   let last;
   while (Date.now() < end) {
@@ -195,9 +231,7 @@ async function connect(port, headers) {
       waiting.delete(id);
       if (message.exit._tag === "Success") call.done(message.exit.value);
       else {
-        const cause = [message.exit.cause].flat().find((part) => part?._tag === "Fail");
-        const why = cause?.error?.message ?? cause?.error?.failure ?? cause?.error?._tag;
-        call.failed(new Error(`${call.tag}: ${why ?? "failed"}`));
+        call.failed(new Error(rpcFailure(call.tag, message.exit.cause)));
       }
     }
   });
@@ -240,10 +274,6 @@ const cleanEnv = (extra) => ({
     ),
   ),
   FOLIO_OS_MODEL_MANIFEST_URL: "http://127.0.0.1:9/manifest.json",
-  GIT_AUTHOR_NAME: "Wintest",
-  GIT_AUTHOR_EMAIL: "wintest@example.invalid",
-  GIT_COMMITTER_NAME: "Wintest",
-  GIT_COMMITTER_EMAIL: "wintest@example.invalid",
   ...extra,
 });
 
@@ -280,12 +310,25 @@ async function startServer(state, name, env) {
       ),
     }),
   );
+  // A server with its own user folder keeps git's config there, where the toolkit setup writes too.
+  const gitConfig = env.HOME
+    ? NodePath.join(env.HOME, ".gitconfig")
+    : NodePath.join(home, "gitconfig");
+  NodeFS.writeFileSync(gitConfig, GIT_IDENTITY);
   const full = cleanEnv({
     APPDATA: NodePath.join(home, "appdata"),
     FOLIO_OS_HOME: baseDir,
+    GIT_CONFIG_GLOBAL: gitConfig,
     ...env,
   });
   const port = await freePort();
+  // Kept inside the test's folder: only a redacted tail of it goes to out/, when a check fails.
+  const log = NodePath.join(state.root, `${name}.log`);
+  const output = NodeFS.openSync(log, "w");
+  state.logs.set(name, {
+    log,
+    trace: NodePath.join(stateDir, "logs", "server.trace.ndjson"),
+  });
   const child = NodeChildProcess.spawn(
     state.app,
     [
@@ -299,8 +342,14 @@ async function startServer(state, name, env) {
       "127.0.0.1",
       "--no-browser",
     ],
-    { cwd: home, env: { ...full, ELECTRON_RUN_AS_NODE: "1" }, stdio: "ignore", windowsHide: true },
+    {
+      cwd: home,
+      env: { ...full, ELECTRON_RUN_AS_NODE: "1" },
+      stdio: ["ignore", output, output],
+      windowsHide: true,
+    },
   );
+  NodeFS.closeSync(output);
   state.pids.add(child.pid);
   const described = await waitFor(
     `server ${name}`,
@@ -325,7 +374,7 @@ async function startServer(state, name, env) {
 /** `server.folioQuery` and `server.folioAction`, the calls behind every Folio page. */
 function toolkit(rpc) {
   const answer = (name, result) => {
-    if (!result.ok) throw new Error(`${name}: ${result.error}`);
+    if (!result.ok) throw new Error(`${name}: ${JSON.stringify(result.error)}`);
     return result.data;
   };
   return {
@@ -337,14 +386,14 @@ function toolkit(rpc) {
 }
 
 /** The server most checks share. It is started by the first one that asks. */
-const server = (state) =>
+export const server = (state) =>
   (state.server ??= startServer(state, "main", {
     FOLIO_TOOLKIT_SETUP: "0",
     // A bot keeps its state in the toolkit folder: a new one, not the user's.
     FOLIO_HOME: NodePath.join(state.root, "main", "folio-home"),
   }));
 
-async function addProject(rpc, folder, title) {
+export async function addProject(rpc, folder, title) {
   const projectId = NodeCrypto.randomUUID();
   await rpc.call("projects.mutate", {
     type: "project.create",
@@ -358,26 +407,42 @@ async function addProject(rpc, folder, title) {
 
 const git = (cwd, ...args) => run("git.exe", ["-C", cwd, "-c", "core.quotepath=false", ...args]);
 
-/** A repository in a folder whose name has a space and Japanese, shared by the project checks. */
+const ownIdentity = async (folder) => {
+  await git(folder, "config", "user.name", "Wintest");
+  await git(folder, "config", "user.email", "wintest@example.invalid");
+};
+
+/**
+ * A repository in a folder whose name has a space and Japanese, shared by the project checks. Only
+ * the git check needs the commit, so a git that fails is kept for it and stops no other check.
+ */
 function project(state) {
   return (state.project ??= (async () => {
     const main = await server(state);
     const folder = NodePath.join(state.root, "my project テスト");
     NodeFS.mkdirSync(folder, { recursive: true });
-    await git(folder, "init", "-q", "-b", "main");
-    await git(folder, "config", "core.autocrlf", "true");
     NodeFS.writeFileSync(NodePath.join(folder, ".gitignore"), "CLAUDE.md\nAGENTS.md\n");
     NodeFS.writeFileSync(NodePath.join(folder, "CLAUDE.md"), "wintest notes\n");
     NodeFS.writeFileSync(NodePath.join(folder, "crlf.txt"), "one\r\ntwo\r\nthree\r\n");
-    await git(folder, "add", "-A");
-    await git(folder, "commit", "-q", "-m", "start");
+    let gitError;
+    try {
+      await git(folder, "init", "-q", "-b", "main");
+      await ownIdentity(folder);
+      await git(folder, "config", "core.autocrlf", "true");
+      await git(folder, "add", "-A");
+      await git(folder, "commit", "-q", "-m", "start");
+    } catch (error) {
+      gitError = error;
+    }
     const id = await addProject(main.rpc, folder, "Wintest project");
-    return { folder, id };
+    return { folder, id, gitError };
   })());
 }
 
 /** A provider that is off: a task or bot that uses it can never reach a model. */
 const NO_MODEL = { instanceId: "cursor", model: "auto" };
+/** A bot needs an account that is on. Nobody is signed in to Claude here, so no model can answer. */
+const SIGNED_OUT = { instanceId: "claudeAgent", model: "claude-sonnet-5-5" };
 
 const scheduledTask = (projectId, title, schedule) => ({
   title,
@@ -530,23 +595,73 @@ async function checkDrill(state, t) {
   t.ok("the folder shows 300 MB", box?.size >= PLANTED_BYTES, `${box?.size}`);
   const big = (await list(folder)).find((entry) => entry.name === "big.bin");
   t.ok("drilling in finds the file", big?.size >= PLANTED_BYTES, `${big?.size}`);
-  driveWalk(state).catch(() => {});
 }
 
-async function checkDiskMap(state, t) {
-  const main = await server(state);
-  const { top } = await plantBig(state);
-  await driveWalk(state);
-  await waitFor(
-    "the walk of the drive",
-    () => main.query("disk-map", ["--status"]),
-    (status) => status.state === "ready",
-    200,
+/** The server's own lines about the walk, which say why one ended without a map. */
+function diskLines(state, name) {
+  const { log } = state.logs.get(name) ?? {};
+  const text = log && NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8") : "";
+  return logTail(
+    text
+      .split(/\r?\n/)
+      .filter((line) => /disk map/i.test(line))
+      .join("\n"),
+    3,
   );
-  const map = await main.query("disk-map", ["--path", top]);
+}
+
+/** Starts a walk and watches it until it ends or `seconds` pass. */
+async function watchWalk(main, t, seconds) {
+  const started = await main.query("disk-map", ["--refresh"]);
+  t.ok("Scan starts a walk", started.state === "running" && started.started === true);
+  const end = Date.now() + seconds * 1000;
+  const seen = [];
+  let status = await main.query("disk-map", ["--status"]);
+  while (status.state === "running" && Date.now() < end) {
+    seen.push(status.progress?.files_seen ?? 0);
+    await sleep(3000);
+    status = await main.query("disk-map", ["--status"]);
+  }
+  return { state: status.state, seen };
+}
+
+/** The map of a planted root, which the walk takes as the drive: it follows `SystemDrive`. */
+async function checkDiskMap(state, t) {
+  const { top } = await plantBig(state);
+  const small = await startServer(state, "small", {
+    FOLIO_TOOLKIT_SETUP: "0",
+    SystemDrive: top,
+  });
+  const walk = await watchWalk(small, t, 60);
+  t.ok(
+    "the walk ends with a map",
+    walk.state === "ready",
+    `${walk.state} ${diskLines(state, "small")}`,
+  );
+  const map = await small.query("disk-map", ["--path", top]);
   const box = map.entries.find((entry) => entry.name === "大きい箱");
   t.ok("the map covers the planted folder", map.covered === true, `total ${map.total}`);
   t.ok("the map drills to 300 MB", box?.size >= PLANTED_BYTES, `${box?.size}`);
+  t.ok("the top of the drive has its breakdown", map.volumes?.container?.size > 0);
+}
+
+/** The whole drive may need longer than the job has: a walk that still counts files is only noted. */
+async function checkDriveMap(state, t) {
+  const main = await server(state);
+  const { top } = await plantBig(state);
+  const walk = await watchWalk(main, t, 240);
+  const last = walk.seen.at(-1) ?? 0;
+  if (walk.state === "ready") {
+    const map = await main.query("disk-map", ["--path", top]);
+    const box = map.entries.find((entry) => entry.name === "大きい箱");
+    t.ok("the map of the drive has the planted folder", box?.size >= PLANTED_BYTES, `${box?.size}`);
+    return;
+  }
+  const before = walk.seen.at(-10) ?? 0;
+  const told = `${walk.state}, ${last} files, ${last - before} in the last half minute ${diskLines(state, "main")}`;
+  // Not proved, but no fault either: the drive is larger than the time of this job.
+  if (walk.state === "running" && last > before) return t.note(`still counting: ${told}`);
+  t.ok("the walk of the drive goes on", false, told);
 }
 
 async function checkRules(state, t) {
@@ -673,7 +788,8 @@ async function checkTerminal(state, t) {
 
 async function checkGit(state, t) {
   const main = await server(state);
-  const { folder } = await project(state);
+  const { folder, gitError } = await project(state);
+  if (gitError) throw gitError;
   NodeFS.writeFileSync(NodePath.join(folder, "crlf.txt"), "one\r\nTWO\r\nthree\r\n");
   const status = await main.rpc.call("vcs.refreshStatus", { cwd: folder });
   const changed = status.workingTree.files.find((file) => file.path === "crlf.txt");
@@ -737,15 +853,6 @@ function everyMinute(state) {
   })());
 }
 
-/** The walk of the whole drive takes minutes, so it starts as soon as the planted folder is there. */
-function driveWalk(state) {
-  return (state.walk ??= (async () => {
-    const main = await server(state);
-    await plantBig(state);
-    await main.query("disk-map", ["--refresh"]);
-  })());
-}
-
 async function checkSchedule(state, t) {
   const main = await server(state);
   const task = await everyMinute(state);
@@ -799,7 +906,8 @@ async function checkAgents(state, t) {
     const own = versionIn(
       await run("cmd.exe", ["/d", "/c", `${command} --version`], { env: main.env }).catch(() => ""),
     );
-    t.ok(`${command} was installed`, own !== null, own ?? "not on PATH");
+    const where = await run("where.exe", [command], { env: main.env }).catch(() => "not on PATH");
+    t.ok(`${command} was installed`, own !== null, `${own} at ${where.split(/\r?\n/)[0]}`);
     if (own === null) continue;
     await main.rpc.call("server.refreshProviders", {}, 90);
     const found = await waitFor(
@@ -909,7 +1017,7 @@ function fakeToolkit(folder) {
 }
 
 /** A server whose whole user folder is a new one, so the setup writes nothing of the real user's. */
-function toolkitServer(state) {
+export function toolkitServer(state) {
   return (state.toolkit ??= (async () => {
     const user = NodePath.join(state.root, "new user");
     NodeFS.mkdirSync(user, { recursive: true });
@@ -1057,6 +1165,7 @@ async function checkGuards(state, t) {
     );
   };
   await run("git.exe", ["init", "-q", repo], { env });
+  await ownIdentity(repo);
   t.ok("a clean commit passes the git hook", await commit("clean.txt", "nothing here\n"));
   // Built at run time: the file of this check must not look like it holds a key.
   t.ok(
@@ -1099,7 +1208,7 @@ async function checkBot(state, t) {
   const { bot } = await main.rpc.call("bots.create", {
     name: "Wintest bot",
     rolePrompt: "Wintest. Answer NO_UPDATE.",
-    modelSelection: NO_MODEL,
+    modelSelection: SIGNED_OUT,
     paused: false,
     schedules: [
       {
@@ -1141,7 +1250,7 @@ async function checkBot(state, t) {
   for (const presetId of ["mail-desk", "chief-of-staff"]) {
     const made = await main.rpc.call("bots.create", {
       presetId,
-      modelSelection: NO_MODEL,
+      modelSelection: SIGNED_OUT,
       paused: true,
     });
     t.ok(`${presetId} is created paused`, made.bot.paused === true);
@@ -1244,16 +1353,20 @@ async function checkPhone(state, t) {
 // ------------------------------------------------------------------ desktop checks
 
 /** The installed app itself, driven through its debug port, past the first run. */
-function desktop(state) {
+export function desktop(state) {
   return (state.desktop ??= (async () => {
     const { chromium } = await import("playwright-core");
     const home = NodePath.join(state.root, "desktop");
     const baseDir = NodePath.join(home, "folio");
     NodeFS.mkdirSync(NodePath.join(home, "appdata"), { recursive: true });
+    const gitConfig = NodePath.join(home, "gitconfig");
+    NodeFS.writeFileSync(gitConfig, GIT_IDENTITY);
     const env = cleanEnv({
       APPDATA: NodePath.join(home, "appdata"),
       FOLIO_OS_HOME: baseDir,
+      GIT_CONFIG_GLOBAL: gitConfig,
     });
+    state.logs.set("desktop", { dir: NodePath.join(baseDir, "userdata", "logs") });
     const debug = await freePort();
     const child = NodeChildProcess.spawn(
       state.app,
@@ -1440,14 +1553,16 @@ async function checkBrowserTab(state, t) {
   );
   const page = await app.page();
   const url = page.getByPlaceholder("Search or enter URL").first();
-  await page.keyboard.press("Control+Shift+J");
-  if (!(await url.isVisible().catch(() => false))) {
+  // As a person does: open the right panel, then choose Browser there. The preview shortcut does
+  // nothing in a chat that is not sent yet.
+  const launcher = page.getByRole("button", { name: /^Browser/ }).first();
+  if (!(await launcher.isVisible().catch(() => false))) {
     await page
-      .getByRole("button", { name: /^Browser/ })
+      .getByRole("button", { name: "Toggle right panel" })
       .first()
-      .click({ timeout: 8000 })
-      .catch(() => {});
+      .click({ timeout: 10_000 });
   }
+  await launcher.click({ timeout: 10_000 });
   await url.fill(`http://127.0.0.1:${local.address().port}/`, { timeout: 15_000 });
   await url.press("Enter");
   await waitFor(
@@ -1548,7 +1663,8 @@ async function checkRulesPage(state, t) {
 
 /**
  * `rows` are the numbers of the "built, not proved" features the check covers, counted in the gap
- * list of 2026-12-28. The lanes run side by side; inside a lane, one check at a time.
+ * list of 2026-12-28. The lanes run side by side; inside a lane, one check at a time. `logs` names the
+ * server whose log is saved when the check fails.
  */
 export const CHECKS = [
   { id: "servers", lane: "server", rows: [3, 4, 5], seconds: 150, run: checkServers },
@@ -1566,14 +1682,24 @@ export const CHECKS = [
   { id: "bot", lane: "server", rows: [37], seconds: 120, run: checkBot },
   { id: "toolkit", lane: "setup", rows: [17], seconds: 180, run: checkToolkit },
   { id: "guards", lane: "setup", rows: [18, 19], seconds: 120, run: checkGuards },
-  { id: "phone", lane: "setup", rows: [66], seconds: 150, run: checkPhone },
-  { id: "disk-map", lane: "server", rows: [2], seconds: 220, run: checkDiskMap },
+  { id: "phone", lane: "setup", rows: [66], seconds: 150, logs: "main", run: checkPhone },
+  { id: "rules-global", lane: "kit", rows: [17, 23], seconds: 90, run: checkRulesGlobal },
+  { id: "accounts", lane: "kit", rows: [13, 14], seconds: 100, run: checkAccounts },
+  { id: "import", lane: "kit", rows: [62], seconds: 100, run: checkImport },
+  { id: "system", lane: "data", rows: [1], seconds: 90, run: checkSystem },
+  { id: "library", lane: "data", rows: [20], seconds: 45, run: checkLibrary },
+  { id: "runs", lane: "data", rows: [9], seconds: 30, run: checkRuns },
+  { id: "disk-map", lane: "data", rows: [2], seconds: 120, logs: "small", run: checkDiskMap },
+  { id: "drive-map", lane: "drive", rows: [2], seconds: 300, run: checkDriveMap },
   { id: "shell", lane: "desktop", rows: [44, 50], seconds: 180, run: checkShell },
   { id: "login", lane: "desktop", rows: [], seconds: 60, run: checkLogin },
   { id: "link", lane: "desktop", rows: [49], seconds: 70, run: checkLink },
+  { id: "keys", lane: "desktop", rows: [46], seconds: 40, run: checkKeys },
   { id: "browser-tab", lane: "desktop", rows: [46, 64], seconds: 90, run: checkBrowserTab },
   { id: "rules-page", lane: "desktop", rows: [8], seconds: 60, run: checkRulesPage },
   { id: "words", lane: "desktop", rows: [], seconds: 240, run: checkWords },
+  // Last: it writes over the app's list of servers for a moment.
+  { id: "key-store", lane: "desktop", rows: [54], seconds: 40, run: checkKeyStore },
 ];
 
 /** One check with its own limit and its own cleanup. Nothing it does can stop the next one. */
@@ -1598,12 +1724,45 @@ export async function runCheck(check, state, results, deadline) {
     const limit = Math.min(check.seconds, left);
     await withLimit(Promise.resolve(check.run(state, t)), limit, "the check");
   } catch (error) {
-    add("finished", false, String(error?.message ?? error).slice(0, 300));
+    add("finished", false, String(error?.message ?? error).slice(0, 1500));
   } finally {
     open = false;
     for (const undo of defers.toReversed()) {
       await withLimit(Promise.resolve().then(undo), 20, "cleanup").catch(() => {});
     }
+  }
+}
+
+/** The evidence of a failed check: its server's last lines, its failed calls and, for the app, a picture. */
+async function saveLogs(state, check) {
+  const name =
+    check.logs ?? { desktop: "desktop", setup: "toolkit", kit: "toolkit" }[check.lane] ?? "main";
+  const { log, trace, dir } = state.logs.get(name) ?? {};
+  const save = (suffix, text) => {
+    if (text) NodeFS.writeFileSync(NodePath.join(state.out, `${check.id}-${suffix}.log`), text);
+  };
+  const read = (file) => {
+    try {
+      return NodeFS.readFileSync(file, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  if (log) save(name, logTail(read(log)));
+  if (trace) {
+    const failed = read(trace)
+      .split("\n")
+      .filter((line) => line.includes('"_tag":"Failure"'));
+    save(`${name}-failed-calls`, logTail(failed.join("\n"), 15));
+  }
+  if (dir && NodeFS.existsSync(dir)) {
+    for (const file of NodeFS.readdirSync(dir).filter((entry) => /\.(log|ndjson)$/.test(entry))) {
+      save(`${name}-${file}`, logTail(read(NodePath.join(dir, file))));
+    }
+  }
+  if (check.lane === "desktop" && state.desktop) {
+    const app = await state.desktop.catch(() => null);
+    await app?.shot(`${check.id}-failed`);
   }
 }
 
@@ -1630,7 +1789,11 @@ async function main(argv) {
     // Inside the user folder, as on a real PC: My computers refuses a folder others can read.
     root: NodeFS.mkdtempSync(NodePath.join(process.env.USERPROFILE, "folio-features-")),
     pids: new Set(),
+    logs: new Map(),
   };
+  // The repositories this script makes itself; every server and the app get their own file.
+  process.env.GIT_CONFIG_GLOBAL = NodePath.join(state.root, "gitconfig");
+  NodeFS.writeFileSync(process.env.GIT_CONFIG_GLOBAL, GIT_IDENTITY);
   const results = [];
   const deadline = Date.now() + Number(process.env.FEATURES_MINUTES || 10) * 60_000;
   const save = () =>
@@ -1650,9 +1813,12 @@ async function main(argv) {
     console.log("late:", redact(String(error)).slice(0, 200)),
   );
   await Promise.all(
-    ["server", "setup", "desktop"].map(async (lane) => {
+    [...new Set(checks.map((check) => check.lane))].map(async (lane) => {
       for (const check of checks.filter((entry) => entry.lane === lane)) {
         await runCheck(check, state, results, deadline);
+        if (results.some((row) => row.check === check.id && row.ok === false)) {
+          await withLimit(saveLogs(state, check), 20, "saving the log").catch(() => {});
+        }
         save();
       }
     }),
