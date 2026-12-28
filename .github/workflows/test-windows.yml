@@ -58,6 +58,12 @@ jobs:
         run: npm install --no-save --no-package-lock playwright-core@1.64.1
       - name: Drive the app
         run: node test-windows/smoke.mjs
+      - name: Pair two servers with the installed helper
+        if: always()
+        shell: pwsh
+        run: |
+          node test-windows/link-check.mjs 2>&1 | Tee-Object out/link.txt
+          exit $LASTEXITCODE
       - name: Uninstall
         if: always() && env.APPDIR != ''
         shell: pwsh
