@@ -60,7 +60,8 @@ const powershell = (script, values) =>
       encoding: "utf8",
       timeout: 30_000,
       windowsHide: true,
-      env: { ...process.env, ...values },
+      // A job runs in PowerShell 7, whose module folders stop Windows PowerShell 5.1 from loading its own.
+      env: { ...process.env, ...values, PSModulePath: undefined },
     },
   ).trim();
 
