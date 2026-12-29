@@ -1,9 +1,11 @@
 /**
  * Voice mode of the finished app: the microphone is closed until a person starts a session, and
- * closes again at its end and when the screen locks.
+ * closes again at its end and when the screen locks. On a PC also speech to text: the person loads
+ * the model with a click, and a spoken sentence becomes text.
  *
  * The app runs in a folder of its own, made by this script and removed at its end. The microphone
- * is Chromium's own test tone, never a real one. Claude is pointed at a program that does not
+ * is a recording that belongs to the speech model (or Chromium's test tone on a Mac), never a real
+ * one. Claude is pointed at a program that does not
  * exist, so no account is found and no model can be called. Everything printed is public.
  *
  * Windows, on an unlocked desktop (the last check locks it):
@@ -35,7 +37,7 @@ const { chromium } = process.env.PLAYWRIGHT_CORE
   : await import("playwright-core");
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const DEADLINE = Date.now() + 200_000;
+const DEADLINE = Date.now() + (onPc ? 420_000 : 200_000);
 const out = NodePath.resolve("out");
 NodeFS.mkdirSync(out, { recursive: true });
 const root = NodeFS.mkdtempSync(
@@ -91,6 +93,56 @@ function executable() {
   return NodePath.join(APP, "Contents", "MacOS", name.trim());
 }
 
+const MODEL_PAGE =
+  "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07";
+const SPOKEN = {
+  en: { locale: "en-US", words: /tribal chief\w* called for the boy/i },
+  ja: { locale: "ja-JP", words: /弁当/ },
+};
+
+/** The samples of a 16 kHz mono recording. */
+function samples(wav) {
+  const at = wav.indexOf("data", 12, "latin1") + 8;
+  return new Int16Array(wav.buffer.slice(wav.byteOffset + at, wav.byteOffset + wav.length));
+}
+
+function writeWav(path, pcm, rate) {
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + pcm.byteLength, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(pcm.byteLength, 40);
+  NodeFS.writeFileSync(path, Buffer.concat([head, Buffer.from(pcm.buffer)]));
+}
+
+/** The recordings of the model's own page, and one of them as a microphone at 48 kHz. */
+async function fetchRecordings() {
+  for (const name of Object.keys(SPOKEN)) {
+    const answer = await fetch(`${MODEL_PAGE}/test_wavs/${name}.wav`);
+    if (!answer.ok) throw new Error(`no recording: ${answer.status}`);
+    NodeFS.writeFileSync(
+      NodePath.join(root, `${name}.wav`),
+      Buffer.from(await answer.arrayBuffer()),
+    );
+  }
+  const spoken = samples(NodeFS.readFileSync(NodePath.join(root, "en.wav")));
+  // Quiet first, so that the session listens before the first word, and quiet after the last.
+  const sound = new Int16Array(48_000 * 12 + spoken.length * 3);
+  spoken.forEach((value, index) => {
+    const at = 48_000 * 2 + index * 3;
+    sound.fill(value, at, at + 3);
+  });
+  writeWav(NodePath.join(root, "microphone.wav"), sound, 48_000);
+}
+
 let child;
 let browser;
 
@@ -143,6 +195,9 @@ async function startApp() {
       "--mute-audio",
       // A test tone in place of the microphone. The app's own permission rules still decide.
       "--use-fake-device-for-media-stream",
+      ...(onPc
+        ? [`--use-file-for-fake-audio-capture=${NodePath.join(root, "microphone.wav")}%noloop`]
+        : []),
     ],
     { env, stdio: "ignore", detached: !onPc },
   );
@@ -199,7 +254,91 @@ const voice = async (method, ...args) =>
     [method, args],
   );
 
+const text = (page) => page.locator("body").innerText();
+const picture = (page, name) =>
+  page.screenshot({ path: NodePath.join(out, `${name}.png`) }).catch(() => {});
+
+/** From the click on Voice without a model to the spoken words in the chat. */
+async function speak(page, button) {
+  // A new chat does not send spoken words while typed text waits in the box.
+  await page
+    .locator('[contenteditable="true"]')
+    .first()
+    .fill("")
+    .catch(() => {});
+  await button.click();
+  const load = page.getByRole("button", { name: /^Download/ }).first();
+  const offered = await until(() => load.isVisible(), 15);
+  check("without the model the panel offers to load it", offered === true);
+  check("it says how large the model is", /240 MB/.test(await text(page)));
+  await picture(page, "voice-needs-model");
+  const before = await microphone({ audio: true });
+  check("the microphone is closed until then", before === "NotAllowedError", before);
+  if (!offered) return;
+
+  const from = Date.now();
+  await load.click();
+  await sleep(1200);
+  await picture(page, "voice-loading");
+  const there = await until(async () => (await voice("speechModel"))?.status === "installed", 150);
+  check("the model is loaded", there === true, JSON.stringify(await voice("speechModel")));
+  if (!there) return;
+  console.log(`NOTE the model took ${Math.round((Date.now() - from) / 1000)} s`);
+  const listens = await until(async () => /Listening/.test(await text(page)), 40);
+  check("voice starts by itself after that", listens === true);
+  await picture(page, "voice-listening");
+  const heard = await until(async () => SPOKEN.en.words.test(await text(page)), 40);
+  check("the spoken sentence is on the page", heard === true);
+  await picture(page, "voice-heard");
+  await page.keyboard.press("Escape");
+  await sleep(1000);
+  const after = await microphone({ audio: true });
+  check("the microphone is closed after the end", after === "NotAllowedError", after);
+
+  const readers = await page.evaluate(() => speechSynthesis.getVoices().map((one) => one.lang));
+  console.log(`NOTE voices of the system: ${[...new Set(readers)].join(", ") || "none"}`);
+  check("the system has a voice that reads", readers.length > 0);
+  helperAlone();
+  await voice("removeSpeechModel");
+  const removed = await voice("speechStatus", "en-US");
+  check("a removed model is asked for again", removed === "needs-model", removed);
+}
+
+/** The program by itself: what it understands, and how long it takes on this computer. */
+function helperAlone() {
+  const helper = NodePath.join(
+    NodePath.dirname(APP),
+    "resources",
+    "folio-speech",
+    "folio-speech.exe",
+  );
+  const model = NodePath.join(folioHome, "speech-models", "sense-voice-2024-07-17");
+  const english = samples(NodeFS.readFileSync(NodePath.join(root, "en.wav")));
+  const long = new Int16Array(16_000 * 105);
+  for (let at = 0; at + english.length < long.length; at += english.length) long.set(english, at);
+  writeWav(NodePath.join(root, "long.wav"), long, 16_000);
+  for (const [name, { locale, words }] of [
+    ...Object.entries(SPOKEN),
+    ["long", { ...SPOKEN.en, words: /(called for the boy[\s\S]*){10}/i }],
+  ]) {
+    const from = Date.now();
+    const result = NodeChildProcess.spawnSync(
+      helper,
+      ["--model", model, "file", NodePath.join(root, `${name}.wav`), locale],
+      { encoding: "utf8", timeout: 90_000 },
+    );
+    const last = (result.stdout ?? "")
+      .split(/\r?\n/)
+      .filter((line) => line.includes('"final":true'))
+      .map((line) => JSON.parse(line))
+      .at(-1);
+    check(`the program understands ${name}.wav`, words.test(last?.text ?? ""), last?.text);
+    console.log(`NOTE ${name}: decoding ${last?.ms} ms, with the start ${Date.now() - from} ms`);
+  }
+}
+
 async function run() {
+  if (onPc) await fetchRecordings();
   await startApp();
   await until(async () => (await main()).evaluate(() => Boolean(window.desktopBridge?.voice)), 30);
   // The setup pages come first in a new folder.
@@ -218,10 +357,14 @@ async function run() {
   check("the desktop part of voice is there", (await voice("speechStatus", "en-US")) !== undefined);
   const engine = await voice("speechStatus", "en-US");
   check(
-    onPc ? "a PC says that it has no speech engine" : "the Mac's speech engine answers",
-    onPc ? engine === "unavailable" : engine !== undefined,
+    onPc ? "a PC says that it needs the speech model" : "the Mac's speech engine answers",
+    onPc ? engine === "needs-model" : engine !== undefined,
     engine,
   );
+  if (onPc) {
+    const german = await voice("speechStatus", "de-DE");
+    check("a language that the model does not know", german === "unsupported-language", german);
+  }
   const closed = await microphone({ audio: true });
   check("the microphone is refused before a session", closed === "NotAllowedError", closed);
 
@@ -232,23 +375,13 @@ async function run() {
   const button = page.getByRole("button", { name: "Voice", exact: true }).first();
   const shown = await until(() => button.isVisible(), 25);
   check("a chat has the Voice button", shown === true);
-  await page.screenshot({ path: NodePath.join(out, "voice-button.png") }).catch(() => {});
+  await picture(page, "voice-button");
 
   if (!onPc) {
     report("SKIP", "opening the microphone", "macOS would ask the person");
     return;
   }
-  if (shown) {
-    await button.click();
-    const told = await until(
-      async () => /no speech to text/i.test(await page.locator("body").innerText()),
-      15,
-    );
-    check("without an engine the panel says what is needed", told === true);
-    await page.screenshot({ path: NodePath.join(out, "voice-no-engine.png") }).catch(() => {});
-    const after = await microphone({ audio: true });
-    check("no microphone stays open after that", after === "NotAllowedError", after);
-  }
+  if (shown) await speak(page, button);
 
   const access = await voice("claimMicrophone");
   check("a claim is answered", access === "granted" || access === "unknown", access);
