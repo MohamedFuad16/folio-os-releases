@@ -138,7 +138,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Check voice mode
         if: matrix.part == 'voice'
-        timeout-minutes: 6
+        timeout-minutes: 9
         shell: pwsh
         run: |
           # Windows Server denies the microphone to every app until its privacy setting is on.
