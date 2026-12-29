@@ -253,6 +253,26 @@ export async function checkTwoChats(state, t) {
     ends.first[0] - ends.first[1] < 40 && ends.second[1] <= ends.free,
     JSON.stringify(ends),
   );
+  const rows = await page.evaluate(() => {
+    const middle = (element) => {
+      const box = element?.getBoundingClientRect();
+      return box?.width ? (box.top + box.bottom) / 2 : null;
+    };
+    const overlay = navigator.windowControlsOverlay;
+    const strip = overlay?.visible ? overlay.getTitlebarAreaRect() : null;
+    return {
+      system: strip && (strip.top + strip.bottom) / 2,
+      title: middle(document.querySelector("[data-chat-header] :is(h1, h2)")),
+      controls: middle(document.querySelector("[data-workspace-titlebar-controls] button")),
+      sidebar: middle(document.querySelector("[data-sidebar-control] button")),
+    };
+  });
+  const middles = Object.values(rows).filter((value) => value !== null);
+  t.ok(
+    "titles and buttons stand on the line of the window's own buttons",
+    middles.length >= 2 && Math.max(...middles) - Math.min(...middles) <= 1,
+    JSON.stringify(rows),
+  );
   await app.shot("two-chats");
   await page.keyboard.press("ControlOrMeta+Alt+Backslash");
   const focused = await waitFor(
@@ -441,6 +461,77 @@ export async function checkOffice(state, t) {
     (url) => /^https?:/.test(url) && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(url),
   );
   t.ok("no part of a file or a font is asked for outside", outside.length === 0, outside.join(" "));
+}
+
+/** A chat that the server knows, made without an agent, gets a window of its own and comes back. */
+export async function checkOwnWindow(state, t) {
+  const app = await desktop(state);
+  const folder = NodePath.join(app.baseDir, "own-window");
+  NodeFS.mkdirSync(folder, { recursive: true });
+  const rpc = await app.rpc();
+  t.defer(() => rpc.close());
+  const threadId = NodeCrypto.randomUUID();
+  await rpc.call("orchestration.dispatchCommand", {
+    type: "thread.create",
+    createdBy: "user",
+    creationSource: "web",
+    commandId: NodeCrypto.randomUUID(),
+    threadId,
+    projectId: await addProject(rpc, folder, "Own window"),
+    title: "wintest own window",
+    modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+  });
+  await app.go("/chats");
+  const page = await app.page();
+  const row = page.locator("[data-thread-item]").filter({ hasText: "wintest own window" }).first();
+  await row.click({ timeout: 30_000 });
+  const box = (window) => window.locator('[data-testid="composer-editor"]').first();
+  const words = async (window) => (await box(window).innerText()).trim();
+  await box(page).fill("wintest-unsent");
+  const open = async () => {
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.type("own window", { delay: 20 });
+    const entry = /^\s*(Open in own window|Show its window)\s*$/;
+    await page.getByRole("option").filter({ hasText: entry }).first().click({ timeout: 10_000 });
+    return waitFor("the chat window", async () => app.chatWindows()[0], Boolean, 25);
+  };
+  const own = await open();
+  await box(own).waitFor({ state: "visible", timeout: 25_000 });
+  const moved = await waitFor(
+    "the words",
+    () => words(own),
+    (text) => text !== "",
+    15,
+  ).catch((error) => String(error.message));
+  t.ok("the unsent words move with the chat", moved === "wintest-unsent", moved);
+  t.ok("the window shows only its chat", (await own.locator("[data-thread-item]").count()) === 0);
+  const note = page.getByText("This chat is in its own window");
+  t.ok("the main window says where the chat is", await note.first().isVisible());
+  await own
+    .screenshot({ path: NodePath.join(state.out, "own-window.png"), timeout: 15_000 })
+    .catch(() => {});
+  await box(own).fill("wintest-unsent and more");
+  await own.close({ runBeforeUnload: true });
+  const back = await waitFor(
+    "the words in the main window",
+    () => words(page),
+    (text) => text.endsWith("and more"),
+    15,
+  ).catch((error) => String(error.message));
+  t.ok("closing the window brings the words back", back === "wintest-unsent and more", back);
+  await open();
+  await page.getByRole("button", { name: "Bring it back here" }).click({ timeout: 10_000 });
+  const gone = await waitFor(
+    "the window's end",
+    async () => app.chatWindows().length,
+    (count) => count === 0,
+    15,
+  ).catch((error) => String(error.message));
+  t.ok("a button brings the chat back", gone === 0 && (await box(page).isVisible()), String(gone));
 }
 
 export async function checkKeyStore(state, t) {
