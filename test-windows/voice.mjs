@@ -203,9 +203,9 @@ async function run() {
   await startApp();
   await until(async () => (await main()).evaluate(() => Boolean(window.desktopBridge?.voice)), 30);
   // The setup pages come first in a new folder.
-  for (let step = 0; step < 8; step += 1) {
+  for (let step = 0; step < 14; step += 1) {
     const next = (await main()).getByRole("button", {
-      name: /^(Get started|Continue|Not now|Later|Go to Home|Skip for now)$/,
+      name: /^(Get started|Continue|Next|Not now|Later|Skip|Skip for now|Finish|Go to Home|Open Folio OS)$/,
     });
     if (!(await next.count().catch(() => 0))) break;
     await next
