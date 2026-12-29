@@ -445,7 +445,8 @@ export async function checkOffice(state, t) {
       .click({
         timeout: 15_000,
       });
-    const dialog = page.getByRole("dialog").last();
+    // A notice in the corner is a dialog too.
+    const dialog = page.getByRole("dialog").filter({ hasText: name }).last();
     const text = await waitFor(
       name,
       () => dialog.innerText(),
