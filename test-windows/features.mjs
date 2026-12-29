@@ -25,6 +25,8 @@ import {
   checkAccounts,
   checkImport,
   checkKeys,
+  checkOffice,
+  checkOwnWindow,
   checkKeyStore,
   checkLibrary,
   checkRulesGlobal,
@@ -1411,7 +1413,9 @@ export function desktop(state) {
               (p) =>
                 !p.isClosed() &&
                 p.url().startsWith("folio-os://app") &&
-                !p.url().includes("/intro"),
+                !p.url().includes("/intro") &&
+                // A chat in its own window.
+                !p.url().includes("window=chat"),
             ),
         Boolean,
         60,
@@ -1457,7 +1461,18 @@ export function desktop(state) {
       (await page())
         .screenshot({ path: NodePath.join(state.out, `${name}.png`), timeout: 15_000 })
         .catch(() => {});
-    return { baseDir, env, page, go, settled, shot };
+    /** The app's own server, as its command line reaches it. */
+    const rpc = async () => {
+      const file = NodePath.join(baseDir, "userdata", "server-runtime.json");
+      const { port } = JSON.parse(NodeFS.readFileSync(file, "utf8"));
+      return (await session(state.app, env, home, baseDir, port)).rpc;
+    };
+    const chatWindows = () =>
+      browser
+        .contexts()
+        .flatMap((context) => context.pages())
+        .filter((p) => !p.isClosed() && p.url().includes("window=chat"));
+    return { baseDir, env, page, go, settled, shot, rpc, chatWindows };
   })());
 }
 
@@ -1734,10 +1749,12 @@ export const CHECKS = [
   { id: "link", lane: "desktop", rows: [49], seconds: 70, run: checkLink },
   { id: "keys", lane: "desktop", rows: [46], seconds: 40, run: checkKeys },
   { id: "two-chats", lane: "desktop", rows: [], seconds: 100, run: checkTwoChats },
+  { id: "own-window", lane: "desktop", rows: [], seconds: 120, run: checkOwnWindow },
   { id: "browser-tab", lane: "desktop", rows: [46, 64], seconds: 90, run: checkBrowserTab },
   { id: "rules-page", lane: "desktop", rows: [8], seconds: 60, run: checkRulesPage },
   { id: "words", lane: "desktop", rows: [], seconds: 240, run: checkWords },
   // Last: it writes over the app's list of servers for a moment.
+  { id: "office", lane: "desktop", rows: [], seconds: 120, run: checkOffice },
   { id: "key-store", lane: "desktop", rows: [54], seconds: 40, run: checkKeyStore },
 ];
 
