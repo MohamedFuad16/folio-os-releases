@@ -30,6 +30,7 @@ import {
   checkRulesGlobal,
   checkRuns,
   checkSystem,
+  checkTwoChats,
 } from "./features-more.mjs";
 
 // ------------------------------------------------------------------ pure helpers
@@ -1732,6 +1733,7 @@ export const CHECKS = [
   { id: "login", lane: "desktop", rows: [], seconds: 60, run: checkLogin },
   { id: "link", lane: "desktop", rows: [49], seconds: 70, run: checkLink },
   { id: "keys", lane: "desktop", rows: [46], seconds: 40, run: checkKeys },
+  { id: "two-chats", lane: "desktop", rows: [], seconds: 100, run: checkTwoChats },
   { id: "browser-tab", lane: "desktop", rows: [46, 64], seconds: 90, run: checkBrowserTab },
   { id: "rules-page", lane: "desktop", rows: [8], seconds: 60, run: checkRulesPage },
   { id: "words", lane: "desktop", rows: [], seconds: 240, run: checkWords },
